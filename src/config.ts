@@ -1,5 +1,5 @@
 // Typed configuration, read once at startup. A bad setting stops the start with a message that names every problem;
-// values are never printed (a later setting may hold a password).
+// values are never printed.
 
 const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"];
 

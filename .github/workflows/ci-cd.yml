@@ -2,7 +2,7 @@
 # (RSO-ekipa10/.github, .github/workflows/service-ci-cd.yml); this file only says when it runs and with which settings.
 #   pull request   tests and checks (required check "pipeline / test")
 #   push to main   tests, then the image is built once and pushed to Docker Hub; deploy is off (see "deploy" below)
-#   manual run     redeploy or roll back to the image of an earlier commit of main (input "sha")
+#   manual run     redeploy or roll back by commit SHA (input "sha"); no effect while deploy is false
 name: ci-cd
 
 on:

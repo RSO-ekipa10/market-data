@@ -16,7 +16,7 @@ beforeEach(() => {
   h.failPing(null);
 });
 
-const API = "/v1/market-data/markets";
+const API = "/v1/market-data/nothing";
 const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe("correlation (X-Correlation-Id)", () => {
