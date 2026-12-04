@@ -1,0 +1,7 @@
+apiVersion: v2
+name: market-data
+description: "The read side of Chance: market lists and price history per tenant."
+type: application
+# Bump the chart version on every change to the chart. The image tag is set by the pipeline (sha-<commit>).
+version: 0.1.0
+appVersion: "0.1.0"

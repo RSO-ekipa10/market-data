@@ -50,6 +50,9 @@ npm run typecheck
 npm test                         # unit and web tests; npm test -- --coverage for the coverage report (80 % threshold)
 ```
 
+The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
+`helm template market-data helm -f helm/values-prod.yaml` through `kubeconform -strict`.
+
 ## Layout
 
 | Folder | Holds | May import |
@@ -57,5 +60,20 @@ npm test                         # unit and web tests; npm test -- --coverage fo
 | `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
 | `src/main.ts` | Composition root: configuration, logger, web application, shutdown | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
+| `helm` | Chart with dev and prod values and a `helm test` smoke test | |
 
 Imports point inward (ADR-001): the lint fails when an inner layer imports an outer one.
+
+## Delivery
+
+Pull requests run lint, type check, tests with coverage, chart checks and an image build. A merge to `main` builds the
+image once and pushes it to Docker Hub. The steps live in the organization's shared workflow; see
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
+
+The image holds `dist/` and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
+file system.
+
+The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the environment ConfigMap and a
+`helm test` smoke test that asks the readiness endpoint through the Service. The pipeline passes `image.digest`, so a
+Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
+`helm lint` and not the rollout.
