@@ -1,0 +1,61 @@
+# market-data
+
+The read side of **Chance**: it will answer the market list, a market's detail and its price history for one tenant. The
+tenant of a user always comes from the token, never from the request.
+
+So far the repository holds the service skeleton: typed configuration, JSON logs, graceful shutdown, problem details
+(RFC 9457) and the health probes.
+
+## Configuration
+
+Settings come from environment variables. The service refuses to start with a message that names every invalid
+setting, and never prints a value. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APP_ENV` | `production` | Lowercase letters, digits and dashes. `local` is a run on a developer machine (no drain delay on shutdown); a deployment never uses it |
+| `PORT` | `8080` | The HTTP port: the API and the health probes (1 to 65535) |
+| `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
+
+## Shutdown
+
+On SIGTERM (Kubernetes) or SIGINT the service shuts down in two parts, so that a rolling deploy does not fail requests
+that were already on their way:
+
+1. **Drain.** `GET /health/ready` answers `503` from this moment. The service keeps serving requests for
+   `SHUTDOWN_DELAY_MS` (default 5 seconds), the time the load balancer needs to take the Pod out of rotation.
+2. **Close.** The HTTP server stops accepting requests and finishes the ones in flight, then the process exits with `0`.
+   If closing takes more than 10 seconds after the delay, it exits with `1`.
+
+The delay is limited to 15 seconds, so delay plus close always ends inside the 30 seconds Kubernetes allows before it
+sends SIGKILL.
+
+## Run locally
+
+Node.js 24 is required.
+
+```bash
+npm ci
+npm run build
+APP_ENV=local npm start
+curl -i http://localhost:8080/health/live
+```
+
+## Tests
+
+```bash
+npm run lint                     # ESLint, including the layer rules below
+npm run typecheck
+npm test                         # unit and web tests; npm test -- --coverage for the coverage report (80 % threshold)
+```
+
+## Layout
+
+| Folder | Holds | May import |
+|---|---|---|
+| `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
+| `src/main.ts` | Composition root: configuration, logger, web application, shutdown | everything |
+| `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
+
+Imports point inward (ADR-001): the lint fails when an inner layer imports an outer one.
