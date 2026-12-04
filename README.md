@@ -1,10 +1,9 @@
 # market-data
 
-The read side of **Chance**: it will answer the market list, a market's detail and its price history for one tenant. The
-tenant of a user always comes from the token, never from the request.
+The read side of **Chance**, meant to serve market lists and price history per tenant.
 
-So far the repository holds the service skeleton: typed configuration, JSON logs, graceful shutdown, problem details
-(RFC 9457) and the health probes.
+The repository holds the service skeleton so far: typed configuration, JSON logs, graceful shutdown, problem details
+(RFC 9457), the health probes, an image and a chart. It serves no market data yet.
 
 ## Configuration
 

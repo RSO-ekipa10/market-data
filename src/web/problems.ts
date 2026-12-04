@@ -15,7 +15,7 @@ export function noStoreForApi(request: FastifyRequest, reply: FastifyReply): voi
   if (API_PATH.test(request.url)) reply.header("cache-control", "private, no-store");
 }
 
-/** An error that is already an HTTP answer: authentication, authorization, a missing route. */
+/** An error that is already an HTTP answer: it carries its status, a stable code and optional response headers. */
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -101,7 +101,7 @@ export interface ErrorDescription {
   detail: string;
   /** Extension members of the error, not yet filtered; see extensionMembers. */
   details: Readonly<Record<string, unknown>>;
-  /** Response headers: Retry-After, WWW-Authenticate. */
+  /** Response headers of the answer. */
   headers: Record<string, string>;
   /** True for an error nobody expected: the caller gets a fixed text and the service logs the error. */
   unexpected: boolean;
