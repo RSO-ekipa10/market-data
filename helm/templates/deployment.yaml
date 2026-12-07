@@ -1,60 +1,26 @@
-{{- $name := include "market-data.resourceName" . -}}
-{{- $probes := .Values.probes -}}
-apiVersion: apps/v1
+{{- $selector := include "market-data.selectorLabels" . -}}
 kind: Deployment
+apiVersion: apps/v1
 metadata:
-  labels:
-    {{- include "market-data.labels" . | nindent 4 }}
-  name: {{ $name }}
+  labels: {{- include "market-data.labels" . | nindent 4 }}
+  name: {{ include "market-data.resourceName" . }}
 spec:
-  replicas: {{ .Values.replicaCount }}
   selector:
-    matchLabels:
-      {{- include "market-data.selectorLabels" . | nindent 6 }}
+    matchLabels: {{- $selector | nindent 6 }}
   template:
     metadata:
-      annotations:
-        # Environment variables are read at start only; a changed ConfigMap must therefore roll the Pods.
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
-      labels:
-        {{- include "market-data.selectorLabels" . | nindent 8 }}
+      labels: {{- $selector | nindent 8 }}
+      # Environment variables are read at start only; a changed ConfigMap must therefore roll the Pods.
+      annotations: {{- include "market-data.podAnnotations" . | nindent 8 }}
     spec:
+      containers:
+        - image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
+          name: market-data
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "market-data.containerRuntime" . | nindent 10 }}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+      securityContext: {{- include "market-data.podSecurityContext" (dict "uid" 1000) | nindent 8 }}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
-      volumes:
-        - name: tmp
-          emptyDir:
-            sizeLimit: 16Mi
-      containers:
-        - name: market-data
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          ports:
-            - containerPort: {{ .Values.service.port }}
-              name: http
-              protocol: TCP
-          envFrom:
-            - configMapRef:
-                name: {{ $name }}
-          startupProbe:
-            {{- include "market-data.httpProbe" (dict "probe" $probes.startup) | nindent 12 }}
-          readinessProbe:
-            {{- include "market-data.httpProbe" (dict "probe" $probes.readiness) | nindent 12 }}
-          livenessProbe:
-            {{- include "market-data.httpProbe" (dict "probe" $probes.liveness) | nindent 12 }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          securityContext:
-            {{- include "market-data.containerSecurityContext" . | nindent 12 }}
-          volumeMounts:
-            - mountPath: /tmp
-              name: tmp
+  replicas: {{ .Values.replicaCount }}

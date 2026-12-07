@@ -35,3 +35,43 @@ failureThreshold: {{ .probe.failureThreshold }}
 periodSeconds: {{ .probe.periodSeconds }}
 timeoutSeconds: {{ .probe.timeoutSeconds }}
 {{- end -}}
+
+{{/* Pod-level hardening; takes a dict with "uid", the numeric user and group the Pod runs as. */}}
+{{- define "market-data.podSecurityContext" -}}
+seccompProfile: {type: RuntimeDefault}
+runAsNonRoot: true
+runAsUser: {{ .uid }}
+runAsGroup: {{ .uid }}
+{{- end -}}
+
+{{/* The three kubelet probes, each built by market-data.httpProbe from the matching entry of .Values.probes. */}}
+{{- define "market-data.probes" -}}
+{{- $root := . -}}
+{{- range $setting, $field := dict "liveness" "livenessProbe" "readiness" "readinessProbe" "startup" "startupProbe" }}
+{{ $field }}:
+  {{- include "market-data.httpProbe" (dict "probe" (get $root.Values.probes $setting)) | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/* What the service container runs with: port, environment from the ConfigMap, probes, limits, hardening, scratch space. */}}
+{{- define "market-data.containerRuntime" -}}
+ports:
+  - {name: http, containerPort: {{ .Values.service.port }}, protocol: TCP}
+envFrom:
+  - configMapRef: {name: {{ include "market-data.resourceName" . }}}
+{{- include "market-data.probes" . }}
+resources:
+  {{- toYaml .Values.resources | nindent 2 }}
+securityContext:
+  {{- include "market-data.containerSecurityContext" . | nindent 2 }}
+volumeMounts:
+  - {name: tmp, mountPath: /tmp}
+{{- end -}}
+
+{{/* Pod template annotations: the checksum of the ConfigMap, then whatever the values add. */}}
+{{- define "market-data.podAnnotations" -}}
+checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+{{- with .Values.podAnnotations }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}

@@ -1,33 +1,33 @@
 # Defaults that suit a local cluster; values-dev.yaml and values-prod.yaml override them. The pipeline passes
 # image.repository, image.tag (sha-<commit>) and image.digest with --set-string. Secrets never belong in values.
 
-replicaCount: 1
-
-image:
-  repository: docker.io/example/market-data
-  tag: latest
-  # Either empty or sha256:<64 hex>. A digest makes the Pod pull exactly that image; the tag then only labels it.
-  digest: ""
-  pullPolicy: IfNotPresent
+# Non-secret startup settings, all strings, rendered into a ConfigMap. The environment is read at start, so a change
+# rolls the Pods. PORT comes from service.port and the schema refuses it here.
+env:
+  # After SIGTERM readiness answers 503 and the Pod keeps serving for this long before it closes. Together with the
+  # 10 seconds a close may take, it has to fit into the Deployment's terminationGracePeriodSeconds (30).
+  SHUTDOWN_DELAY_MS: "5000"
+  APP_ENV: production
 
 # The API and the health probes share one port and one Service. The gateway forwards /v1/market-data to it.
 service:
   port: 8080
 
+image:
+  pullPolicy: IfNotPresent
+  repository: docker.io/example/market-data
+  tag: latest
+  # Either empty or sha256:<64 hex>. A digest makes the Pod pull exactly that image; the tag then only labels it.
+  digest: ""
+
+replicaCount: 1
+
 # Added to the Pod template; the pipeline puts checksum/app-env here.
 podAnnotations: {}
 
-# Non-secret startup settings, all strings, rendered into a ConfigMap. The environment is read at start, so a change
-# rolls the Pods. PORT comes from service.port and the schema refuses it here.
-env:
-  APP_ENV: production
-  # After SIGTERM readiness answers 503 and the Pod keeps serving for this long before it closes. Together with the
-  # 10 seconds a close may take, it has to fit into the Deployment's terminationGracePeriodSeconds (30).
-  SHUTDOWN_DELAY_MS: "5000"
-
 resources:
-  requests: { cpu: 50m, memory: 128Mi }
   limits: { memory: 384Mi }
+  requests: { cpu: 50m, memory: 128Mi }
 
 probes:
   startup: { path: /health/startup, periodSeconds: 2, timeoutSeconds: 1, failureThreshold: 30 }
