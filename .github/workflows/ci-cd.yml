@@ -1,49 +1,48 @@
-# CI/CD of market-data. The steps live in the organization's shared workflow
-# (RSO-ekipa10/.github, .github/workflows/service-ci-cd.yml); this file only says when it runs and with which settings.
+# CI/CD for market-data. The work itself is done by the organization's reusable workflow
+# (RSO-ekipa10/.github, .github/workflows/service-ci-cd.yml); this file only decides when it runs and with what.
 #   pull request   tests and checks (required check "pipeline / test")
-#   push to main   tests, then the image is built once and pushed to Docker Hub; deploy is off (see "deploy" below)
-#   manual run     redeploy or roll back by commit SHA (input "sha"); no effect while deploy is false
+#   push to main   tests, then one image build pushed to Docker Hub; no deploy while "deploy" below is false
+#   manual run     redeploy or roll back by commit SHA (input "sha"); does nothing while deploy is false
 name: ci-cd
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       sha:
-        description: Redeploy or roll back to the image of this full commit SHA from main (empty = newest commit)
+        type: string
         required: false
         default: ""
-        type: string
+        description: Full commit SHA on main whose image to redeploy or roll back to; leave empty for the newest commit
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  # Pull requests: a newer push cancels the older run. Main and manual runs from main share one group and are never
-  # cancelled, because a killed "helm upgrade" leaves the release stuck. GitHub keeps one waiting run per group, so a
-  # newer run replaces the waiting one and the newest commit wins. A manual run from another branch gets a group of its
-  # own and deploys nothing (only main deploys).
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.ref != 'refs/heads/main') && github.ref || 'main' }}
+  # A newer push cancels the older run of a pull request. Runs on main (push or manual) share one group and are never
+  # cancelled, since killing a "helm upgrade" leaves the release stuck; GitHub keeps a single waiting run per group, so
+  # the newest commit replaces the one in the queue. A manual run from another branch has a group of its own and deploys
+  # nothing (only main deploys).
+  group: ${{ github.workflow }}-${{ (github.ref != 'refs/heads/main' || github.event_name == 'pull_request') && github.ref || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pipeline:
-    # A called workflow gets at most these permissions; only its deploy job asks for id-token.
+    uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@main # pin to the SHA of a release tag once one exists
+    # A called workflow is capped at these permissions; only its deploy job uses id-token.
     permissions:
+      id-token: write # Azure login through OIDC, in the deploy job
       contents: read
-      id-token: write # Azure login with OIDC in the deploy job
-    # @main until the shared workflow has a release tag; then pin the commit SHA of that tag here.
-    uses: RSO-ekipa10/.github/.github/workflows/service-ci-cd.yml@main
     with:
       service: market-data
-      deploy: false # tests and the image build only
-      dockerhub-username: ${{ vars.DOCKERHUB_USERNAME }}
-      azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
       sha: ${{ inputs.sha }}
+      deploy: false # tests and image build only
+      azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+      dockerhub-username: ${{ vars.DOCKERHUB_USERNAME }}
+    # Each secret by name instead of "inherit": the shared workflow receives nothing else.
     secrets:
-      # Named secrets only (no "inherit"): the shared workflow gets nothing else.
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
-      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }} # secrets, so the public logs mask them
       azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }} # kept as secrets so the public logs mask them
