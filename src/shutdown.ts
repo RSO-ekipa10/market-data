@@ -1,88 +1,93 @@
 import type { Logger } from "./usecases/ports.js";
 
-/** The most that closing the server and the other resources may take, counted after the drain delay. */
+/** Upper bound for closing everything once the drain delay has passed. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000;
 
-/** What a shutdown does, step by step. The composition root supplies the real ones; the tests supply fakes. */
-export interface ShutdownSteps {
-  /** Readiness answers 503 from now on. The service keeps serving requests. */
-  drain(): void;
-  /** Stops accepting requests and finishes the ones in flight. */
-  closeServer(): Promise<void>;
-  /** Stops the event consumers; a message being handled is finished first. */
-  stopConsumers(): Promise<void>;
-  /** Stops the periodic maintenance. */
-  stopMaintenance(): Promise<void>;
-  /** Stops watching the runtime configuration file. */
-  stopRuntimeConfig(): Promise<void>;
-  /** Closes the connection to the message broker, if there is one. */
-  closeEvents(): Promise<void>;
-  /** Ends the database pool, if there is one. */
-  closeDatabase(): Promise<void>;
-}
+/** The stages of a shutdown. The composition root passes the real ones, the tests record fakes. */
+export type ShutdownSteps = {
+  /** Flips readiness to 503. The service goes on answering requests. */
+  drain: () => void;
+  /** Stops accepting connections and lets requests in flight finish. */
+  closeServer: () => Promise<void>;
+  /** Stops the event consumers; a message that is being handled completes first. */
+  stopConsumers: () => Promise<void>;
+  /** Stops periodic maintenance work. */
+  stopMaintenance: () => Promise<void>;
+  /** Stops the watcher on the runtime configuration file. */
+  stopRuntimeConfig: () => Promise<void>;
+  /** Disconnects from the message broker when there is one. */
+  closeEvents: () => Promise<void>;
+  /** Ends the database pool when there is one. */
+  closeDatabase: () => Promise<void>;
+};
 
-export interface ShutdownOptions {
+export type ShutdownOptions = {
   logger: Logger;
-  /** How long the service keeps working after readiness turned 503, for the load balancer to stop sending requests. */
+  /** Time between readiness turning 503 and the first close, for the load balancer to notice. */
   delayMs: number;
-  /** Hard limit for the steps after the delay; when it passes, the process exits with 1. Default SHUTDOWN_TIMEOUT_MS. */
+  /** Limit for everything after the delay; once it passes, the process exits with 1. Defaults to SHUTDOWN_TIMEOUT_MS. */
   timeoutMs?: number;
-  /** Ends the process. The real one is process.exit. */
+  /** Ends the process; process.exit in production. */
   exit: (code: number) => void;
-}
+};
+
+type SignalName = "SIGTERM" | "SIGINT";
 
 /**
- * Runs `shutdown` on SIGTERM and SIGINT. The listeners stay registered (`on`, not `once`): createShutdown ignores a
- * second signal, but with no listener left Node ends the process on it at once, before the steps have run.
+ * Hooks `shutdown` to SIGTERM and SIGINT with `on`, never `once`: createShutdown ignores a repeated signal, but a
+ * process without a listener dies on it immediately, before the steps finish.
  */
 export function registerShutdownSignals(
   shutdown: (signal: string) => Promise<void>,
-  target: { on(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown } = process,
+  target: { on(signal: SignalName, listener: () => void): unknown } = process,
 ): void {
-  target.on("SIGTERM", () => void shutdown("SIGTERM"));
-  target.on("SIGINT", () => void shutdown("SIGINT"));
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    target.on(signal, () => {
+      void shutdown(signal);
+    });
+  }
 }
 
+// Dependents are closed before what they use: the server first, the database last.
+const CLOSE_ORDER = ["closeServer", "stopConsumers", "stopMaintenance", "stopRuntimeConfig", "closeEvents", "closeDatabase"] as const;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
- * Graceful shutdown (SIGTERM from Kubernetes, SIGINT from a terminal), in two parts. Drain: readiness answers 503 at
- * once and the service keeps working for `delayMs`, because the load balancer needs a moment to stop sending requests
- * (without it, requests that arrive while the server closes fail with 502). Then the steps run one after the other, the
- * server first and the resources it uses last. A timer started with the drain ends the process with 1 when all that
- * takes longer than `delayMs` plus `timeoutMs`; it does not keep the process alive. A step that fails ends the process
- * with 1 and the steps after it do not run. A second signal changes nothing.
- *
- * Dependencies are passed in, so the order and the timing are tested with fake timers.
+ * Builds the handler for SIGTERM (Kubernetes) and SIGINT (a terminal). It first drains: readiness turns 503 and the
+ * service keeps serving for `delayMs`, since the load balancer needs that long to stop routing here; closing sooner
+ * would turn the last requests into 502s. Then the close steps run one by one. A timer armed at the drain exits with 1
+ * if that all takes longer than `delayMs + timeoutMs` (it is unref'd, so it never holds the process open). A failing
+ * step exits with 1 and skips the rest. Signals after the first are ignored.
  */
 export function createShutdown(steps: ShutdownSteps, options: ShutdownOptions): (signal: string) => Promise<void> {
   const { logger, delayMs, exit } = options;
-  const timeoutMs = options.timeoutMs ?? SHUTDOWN_TIMEOUT_MS;
-  let started = false;
+  const budgetMs = delayMs + (options.timeoutMs ?? SHUTDOWN_TIMEOUT_MS);
+  let running = false;
 
   return async (signal) => {
-    if (started) return;
-    started = true;
+    if (running) return;
+    running = true;
+
     steps.drain();
     logger.info({ signal, delayMs }, "Shutting down: the readiness probe now answers 503");
-    const hardExit = setTimeout(() => {
+
+    const watchdog = setTimeout(() => {
       logger.error({}, "Shutdown took too long; exiting");
       exit(1);
-    }, delayMs + timeoutMs);
-    hardExit.unref();
+    }, budgetMs);
+    watchdog.unref();
+
+    let code = 0;
     try {
-      if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-      await steps.closeServer();
-      await steps.stopConsumers();
-      await steps.stopMaintenance();
-      await steps.stopRuntimeConfig();
-      await steps.closeEvents();
-      await steps.closeDatabase();
+      if (delayMs > 0) await sleep(delayMs);
+      for (const name of CLOSE_ORDER) await steps[name]();
       logger.info({}, "Stopped");
-      clearTimeout(hardExit);
-      exit(0);
     } catch (error) {
       logger.error({ err: error }, "Shutdown failed");
-      clearTimeout(hardExit);
-      exit(1);
+      code = 1;
     }
+    clearTimeout(watchdog);
+    exit(code);
   };
 }
