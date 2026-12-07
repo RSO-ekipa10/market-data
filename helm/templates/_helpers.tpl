@@ -5,15 +5,15 @@
 
 {{/* Labels that the Deployment and Service select Pods by. Selectors are immutable: do not change these after the first install. */}}
 {{- define "market-data.selectorLabels" -}}
-app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{/* Labels for the metadata of every object. */}}
+{{/* Labels for the metadata of every object. Their text is part of checksum/config, so a reorder restarts the Pods. */}}
 {{- define "market-data.labels" -}}
 {{ include "market-data.selectorLabels" . }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/version: {{ trimSuffix "-" (trunc 63 .Values.image.tag) | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end -}}
 

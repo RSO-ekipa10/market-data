@@ -17,12 +17,7 @@ spec:
   containers:
     - image: {{ .Values.smokeTest.image }}
       name: smoke-test
-      command:
-        - sh
-        - -c
-        - |
-          fetch() { wget -q -T 5 -O - "$1"; }
-          fetch {{ printf "http://%s:%v%s" $service .Values.service.port .Values.probes.readiness.path | quote }}
+      command: [wget, -q, -T, "5", -O, "-", {{ printf "http://%s:%v%s" $service .Values.service.port .Values.probes.readiness.path | quote }}]
       securityContext:
         {{- include "market-data.containerSecurityContext" . | nindent 8 }}
       resources: {limits: {memory: 32Mi}, requests: {cpu: 10m, memory: 16Mi}}
