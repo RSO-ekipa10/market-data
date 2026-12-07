@@ -1,18 +1,20 @@
-// Strict settings for the type check (source, tests and tool configs, no output). The build uses tsconfig.build.json.
+// Type check only (no output): source, tests and the tool config. Compilation uses tsconfig.build.json.
 {
   "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023"],
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "types": ["node"],
+    "verbatimModuleSyntax": true,
+    "target": "ES2023",
+    "lib": ["ES2023"],
+
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
-    "noFallthroughCasesInSwitch": true,
-    "verbatimModuleSyntax": true,
-    "skipLibCheck": true,
-    "noEmit": true
+    "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "tests", "vitest.config.ts"]
+  "include": ["vitest.config.ts", "src", "tests"]
 }

@@ -1,30 +1,26 @@
-# Two stages: the build stage compiles TypeScript, the runtime stage holds the production dependencies and the compiled
-# code. The base image is pinned by tag and digest; its Node.js major matches "engines" in package.json.
-
-# --- build stage -------------------------------------------------------------------------------------------
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS build
+# Node.js base, pinned by tag and digest; the major version follows "engines" in package.json.
+FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS base
 WORKDIR /app
-
-# Dependencies first, so this layer stays cached while only the source changes.
 COPY package.json package-lock.json ./
-RUN npm ci --ignore-scripts
 
+# Production dependencies only: this is what the final image ships.
+FROM base AS prod-deps
+RUN npm ci --omit=dev --ignore-scripts
+
+# Full dependencies plus the sources, to compile TypeScript into dist/.
+FROM base AS build
+RUN npm ci --ignore-scripts
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build
 
-# --- runtime stage -----------------------------------------------------------------------------------------
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS runtime
+# Final image: no compiler, no dev dependencies, no npm cache.
+FROM base AS runtime
 ENV NODE_ENV=production
-WORKDIR /app
-
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-
-# The base image's unprivileged user; the chart also enforces a non-root user and a read-only file system.
+# The chart also runs the container as a non-root user with a read-only root file system; "node" is the image's own.
 USER node
-# 8080: the API and the health probes.
+# The API and the health probes share this port.
 EXPOSE 8080
 CMD ["node", "dist/main.js"]

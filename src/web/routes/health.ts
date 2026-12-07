@@ -3,33 +3,35 @@ import { HttpError } from "../problems.js";
 import { schemas } from "../schemas.js";
 
 export interface HealthChecks {
-  /** Resolves when what the service depends on answers; rejects otherwise. */
+  /** Resolves while the service's dependencies respond; rejects when one does not. */
   ping(): Promise<void>;
-  /** True from the moment the process got SIGTERM: readiness then answers 503 while requests in flight finish. */
+  /** True once the process received SIGTERM: readiness then reports 503 while requests in flight complete. */
   isDraining(): boolean;
 }
 
-/** Kubernetes probes. No token needed. */
+const UP = { status: "up" } as const;
+
+/** Kubernetes probes; no token required. */
 export function registerHealthRoutes(app: FastifyInstance, checks: HealthChecks): void {
-  // Probes run every few seconds: log only their problems.
-  const options = { schema: schemas.health, logLevel: "warn" } as const;
+  // Probes fire every few seconds, so only their warnings and errors are logged.
+  const probe = { schema: schemas.health, logLevel: "warn" } as const;
 
-  // Answers once the service listens.
-  app.get("/health/startup", options, () => ({ status: "up" }));
+  app.get("/health/startup", probe, () => UP);
 
-  // Ready = ping answers, and the process is not shutting down: the load balancer must stop sending new requests before
-  // the server closes (the drain delay of main.ts).
-  app.get("/health/ready", options, async (request) => {
+  // Liveness looks at nothing but the process: a dependency outage must not get the pod restarted.
+  app.get("/health/live", probe, () => UP);
+
+  // Not ready while draining, so the load balancer drops the pod before the server closes (the drain delay in
+  // shutdown.ts), and not ready while the ping fails.
+  app.get("/health/ready", probe, async (request) => {
     if (checks.isDraining()) throw new HttpError(503, "shutting_down", "The service is shutting down");
+    // try/catch rather than .catch(): a ping that throws before returning a promise is a 503 too, not a 500.
     try {
       await checks.ping();
     } catch (error) {
       request.log.warn({ err: error }, "The ping failed");
       throw new HttpError(503, "not_ready", "The service is not ready");
     }
-    return { status: "up" };
+    return UP;
   });
-
-  // Live = the process runs and the event loop answers. It checks no dependency (an outage must not restart the pod).
-  app.get("/health/live", options, () => ({ status: "up" }));
 }

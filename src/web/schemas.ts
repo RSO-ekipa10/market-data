@@ -1,34 +1,36 @@
-// JSON schemas of the routes: they validate the input and shape the output. A response schema also lists what may
-// leave: a field that is not named there is dropped by the serializer.
-const integer = { type: "integer" } as const;
+// JSON schemas of the routes. They validate input and shape output; a response schema doubles as an allow-list, since
+// the serializer drops every field it does not name.
+
+const text = { type: "string" } as const;
 
 const fieldError = {
   type: "object",
-  properties: { field: { type: "string" }, message: { type: "string" } },
+  properties: { field: text, message: text },
 } as const;
 
-// A problem may carry extension members: any member may be added to the fixed ones.
+// Extension members are allowed next to the fixed ones, hence additionalProperties. The serializer writes members in
+// this order, the same order problems.ts builds them in.
 export const problemSchema = {
   type: "object",
   additionalProperties: true,
   properties: {
-    type: { type: "string" },
-    title: { type: "string" },
-    status: integer,
-    detail: { type: "string" },
-    instance: { type: "string" },
-    code: { type: "string" },
+    type: text,
+    title: text,
+    status: { type: "integer" },
+    detail: text,
+    instance: text,
+    code: text,
     errors: { type: "array", items: fieldError },
   },
 } as const;
 
-const errorResponses = { "4xx": problemSchema, "5xx": problemSchema } as const;
+const problemResponses = { "4xx": problemSchema, "5xx": problemSchema } as const;
 
 export const schemas = {
   health: {
     response: {
-      200: { type: "object", properties: { status: { type: "string" } } },
-      ...errorResponses,
+      200: { type: "object", properties: { status: text } },
+      ...problemResponses,
     },
   },
 } as const;

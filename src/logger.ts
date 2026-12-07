@@ -1,17 +1,16 @@
-import { pino } from "pino";
-import type { DestinationStream, Logger } from "pino";
+import { pino, type DestinationStream, type Logger } from "pino";
 
-/** JSON logs (ADR-026). The Authorization header and cookies are redacted wherever they could appear in a line. */
+// Credentials can show up at several depths of a logged request; all of them are masked (ADR-026).
+const SECRET_PATHS = ["authorization", "*.authorization", "headers.authorization", "req.headers.authorization", "req.headers.cookie"];
+
+/** JSON logger with an ISO timestamp and the service name on every line. */
 export function createLogger(level: string, destination?: DestinationStream): Logger {
   return pino(
     {
       level,
-      base: { service: "market-data" },
       timestamp: pino.stdTimeFunctions.isoTime,
-      redact: {
-        paths: ["req.headers.authorization", "req.headers.cookie", "headers.authorization", "authorization", "*.authorization"],
-        censor: "[redacted]",
-      },
+      redact: { paths: SECRET_PATHS, censor: "[redacted]" },
+      base: { service: "market-data" },
     },
     destination,
   );

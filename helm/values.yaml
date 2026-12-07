@@ -1,54 +1,39 @@
-# Defaults, safe for a local cluster. values-dev.yaml and values-prod.yaml override them. The pipeline sets
-# image.repository, image.tag (sha-<commit>) and image.digest with --set-string; secrets never go into values.
+# Defaults that suit a local cluster; values-dev.yaml and values-prod.yaml override them. The pipeline passes
+# image.repository, image.tag (sha-<commit>) and image.digest with --set-string. Secrets never belong in values.
 
-image:
-  repository: docker.io/example/market-data
-  tag: latest
-  # sha256:<64 hex>. When set, the image is pulled by digest and the tag is only a label for people.
-  digest: ""
-  pullPolicy: IfNotPresent
+# Non-secret startup settings, all strings, rendered into a ConfigMap. The environment is read at start, so a change
+# rolls the Pods. PORT comes from service.port and the schema refuses it here.
+env:
+  # After SIGTERM readiness answers 503 and the Pod keeps serving for this long before it closes. Together with the
+  # 10 seconds a close may take, it has to fit into the Deployment's terminationGracePeriodSeconds (30).
+  SHUTDOWN_DELAY_MS: "5000"
+  APP_ENV: production
 
-replicaCount: 1
-
-# One port, one Service: the API and the health probes. The gateway routes /v1/market-data to it.
+# The API and the health probes share one port and one Service. The gateway forwards /v1/market-data to it.
 service:
   port: 8080
 
-# Extra Pod annotations; the pipeline adds checksum/app-env here.
+image:
+  pullPolicy: IfNotPresent
+  repository: docker.io/example/market-data
+  tag: latest
+  # Either empty or sha256:<64 hex>. A digest makes the Pod pull exactly that image; the tag then only labels it.
+  digest: ""
+
+replicaCount: 1
+
+# Added to the Pod template; the pipeline puts checksum/app-env here.
 podAnnotations: {}
 
-# Non-secret startup settings, rendered into a ConfigMap (all values are strings). A change restarts the Pods, because
-# the environment is read only at start. PORT is rendered from service.port; the schema refuses it here.
-env:
-  APP_ENV: production
-  # Drain after SIGTERM: readiness answers 503 and the Pod keeps serving for this long before it closes. With the 10
-  # seconds a close may take, it has to fit into terminationGracePeriodSeconds (30 in the Deployment).
-  SHUTDOWN_DELAY_MS: "5000"
-
 resources:
-  requests:
-    cpu: 50m
-    memory: 128Mi
-  limits:
-    memory: 384Mi
+  limits: { memory: 384Mi }
+  requests: { cpu: 50m, memory: 128Mi }
 
 probes:
-  startup:
-    path: /health/startup
-    periodSeconds: 2
-    timeoutSeconds: 1
-    failureThreshold: 30
-  readiness:
-    path: /health/ready
-    periodSeconds: 10
-    timeoutSeconds: 4
-    failureThreshold: 3
-  liveness:
-    path: /health/live
-    periodSeconds: 10
-    timeoutSeconds: 1
-    failureThreshold: 3
+  startup: { path: /health/startup, periodSeconds: 2, timeoutSeconds: 1, failureThreshold: 30 }
+  readiness: { path: /health/ready, periodSeconds: 10, timeoutSeconds: 4, failureThreshold: 3 }
+  liveness: { path: /health/live, periodSeconds: 10, timeoutSeconds: 1, failureThreshold: 3 }
 
-# Run by "helm test" after every deploy: asks the readiness endpoint through the Service.
+# "helm test" runs this image after each deploy to call the readiness endpoint through the Service.
 smokeTest:
   image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
