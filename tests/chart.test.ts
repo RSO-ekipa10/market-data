@@ -1,25 +1,24 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// helm lint and kubeconform pass without the digest, so nothing else would notice a dropped image line or pattern.
+// Neither helm lint nor kubeconform notices when the digest handling disappears, so it is pinned here.
 
-const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const fileText = (relative: string): string => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
 
-describe("the image reference in the chart", () => {
-  it("pulls by digest when the pipeline passes image.digest, and by tag otherwise", () => {
-    expect(read("helm/templates/deployment.yaml")).toContain(
-      'image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"',
-    );
-    expect(read("helm/values.yaml")).toMatch(/^ {2}digest: ""$/m);
+describe("chart image reference", () => {
+  it("is pulled by digest when image.digest is set and by tag when it is empty", () => {
+    const deployment = fileText("helm/templates/deployment.yaml");
+    expect(deployment).toContain('{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}');
+    expect(fileText("helm/values.yaml")).toMatch(/^ {2}digest: ""$/m);
   });
 
-  it("accepts only an empty digest or sha256 with 64 hex digits", () => {
-    const schema = JSON.parse(read("helm/values.schema.json")) as { properties: { image: { properties: { digest: { pattern: string } } } } };
-    const pattern = new RegExp(schema.properties.image.properties.digest.pattern);
-    expect(pattern.test("")).toBe(true);
-    expect(pattern.test(`sha256:${"a".repeat(64)}`)).toBe(true);
-    expect(pattern.test(`sha256:${"A".repeat(64)}`)).toBe(false);
-    expect(pattern.test("sha256:abc")).toBe(false);
-    expect(pattern.test("latest")).toBe(false);
+  it("only allows an empty digest or sha256: followed by 64 lowercase hex digits", () => {
+    type Schema = { properties: { image: { properties: { digest: { pattern: string } } } } };
+    const { pattern } = (JSON.parse(fileText("helm/values.schema.json")) as Schema).properties.image.properties.digest;
+    const allowed = new RegExp(pattern);
+
+    expect(["", `sha256:${"0f".repeat(32)}`].map((digest) => allowed.test(digest))).toEqual([true, true]);
+    const refused = ["latest", "sha256:abc", `sha256:${"A".repeat(64)}`, `sha256:${"a".repeat(65)}`];
+    expect(refused.map((digest) => allowed.test(digest))).toEqual([false, false, false, false]);
   });
 });

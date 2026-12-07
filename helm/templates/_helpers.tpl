@@ -1,26 +1,37 @@
-{{/* Name of every object of the release. */}}
-{{- define "market-data.fullname" -}}
-{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{/* The name every object of the release carries. */}}
+{{- define "market-data.resourceName" -}}
+{{- trimSuffix "-" (trunc 63 .Release.Name) -}}
 {{- end -}}
 
-{{/* Labels that select the Pods; never change them after the first install (selectors are immutable). */}}
+{{/* Labels that the Deployment and Service select Pods by. Selectors are immutable: do not change these after the first install. */}}
 {{- define "market-data.selectorLabels" -}}
-app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: {{ .Chart.Name }}
 {{- end -}}
 
-{{/* Labels on every object. */}}
+{{/* Labels for the metadata of every object. */}}
 {{- define "market-data.labels" -}}
 {{ include "market-data.selectorLabels" . }}
-app.kubernetes.io/version: {{ .Values.image.tag | trunc 63 | trimSuffix "-" | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
+app.kubernetes.io/version: {{ trimSuffix "-" (trunc 63 .Values.image.tag) | quote }}
+helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end -}}
 
-{{/* Restricted security context of every container. */}}
+{{/* Container hardening shared by the service and the test Pod. */}}
 {{- define "market-data.containerSecurityContext" -}}
-allowPrivilegeEscalation: false
-readOnlyRootFilesystem: true
 capabilities:
-  drop: ["ALL"]
+  drop:
+    - ALL
+readOnlyRootFilesystem: true
+allowPrivilegeEscalation: false
+{{- end -}}
+
+{{/* One HTTP probe on the named container port. Takes a dict with the probe settings under "probe". */}}
+{{- define "market-data.httpProbe" -}}
+httpGet:
+  port: http
+  path: {{ .probe.path }}
+failureThreshold: {{ .probe.failureThreshold }}
+periodSeconds: {{ .probe.periodSeconds }}
+timeoutSeconds: {{ .probe.timeoutSeconds }}
 {{- end -}}
