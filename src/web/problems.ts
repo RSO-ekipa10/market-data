@@ -1,134 +1,143 @@
 import { STATUS_CODES } from "node:http";
-import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyError, FastifyInstance, FastifyReply as Reply, FastifyRequest as Request } from "fastify";
 
-// RFC 9457 problem details. Errors are mapped to HTTP here and nowhere else.
+// Errors become HTTP answers in this file only, as RFC 9457 problem details.
 export const PROBLEM_CONTENT_TYPE = "application/problem+json";
 
-/** The API paths, served under the gateway prefix /v1. The health probes are outside it. */
+/** API routes live under the gateway prefix /v1; the health probes do not. */
 const API_PATH = /^\/v1(?:[/?]|$)/;
 
 /**
- * INF-02: no cache, shared or private, keeps an answer that may hold private data. Every /v1/ answer carries the
- * header, problem details and the 404 of an unknown path included; the health probes carry none.
+ * INF-02: answers that may contain private data must not be cached by anyone. Every /v1/ answer gets the header, also
+ * problem details and the 404 for unknown paths; the health probes get none.
  */
-export function noStoreForApi(request: FastifyRequest, reply: FastifyReply): void {
-  if (API_PATH.test(request.url)) reply.header("cache-control", "private, no-store");
+export function noStoreForApi(request: Request, reply: Reply): void {
+  if (!API_PATH.test(request.url)) return;
+  reply.header("cache-control", "private, no-store");
 }
 
-/** An error that is already an HTTP answer: it carries its status, a stable code and optional response headers. */
+/** An error that already is an HTTP answer: status, stable code, and optional response headers. */
 export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly headers: Record<string, string> = {},
-  ) {
+  readonly status: number;
+  readonly code: string;
+  readonly headers: Record<string, string>;
+
+  constructor(status: number, code: string, message: string, headers: Record<string, string> = {}) {
     super(message);
     this.name = "HttpError";
+    this.status = status;
+    this.code = code;
+    this.headers = headers;
   }
 }
 
-/** The members every problem has; an extension member of the same name is never copied over them. */
-const STANDARD_MEMBERS = ["type", "title", "status", "detail", "instance", "code", "errors"] as const;
+/** Members present in every problem; an extension member with one of these names is dropped, never merged over it. */
+const RESERVED_MEMBERS: ReadonlySet<string> = new Set(["type", "title", "status", "detail", "instance", "code", "errors"]);
 
-export interface Problem {
-  type: string;
-  title: string;
+/** The body of an answer. Beyond the fixed members it may hold extension members (RFC 9457 section 3.2). */
+export type Problem = Record<string, unknown> & {
   status: number;
-  detail: string;
-  instance: string;
   code: string;
-  /** Extension members (RFC 9457 section 3.2), copied from the error's details. */
-  [extension: string]: unknown;
-}
+  detail: string;
+  title: string;
+  type: string;
+  instance: string;
+};
 
-/** Dates become ISO 8601 text, so a problem's extension member reads like the same field of a normal answer. */
-function jsonSafe(value: unknown): unknown {
+/** Turns Dates into ISO 8601 text so an extension member looks like the same field in a regular answer. */
+function toJsonValue(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(jsonSafe);
-  if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, jsonSafe(member)]));
-  }
-  return value;
+  if (Array.isArray(value)) return value.map(toJsonValue);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, toJsonValue(inner)]));
 }
 
 export function extensionMembers(details: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const members: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(details)) {
-    if (!(STANDARD_MEMBERS as readonly string[]).includes(name)) members[name] = jsonSafe(value);
-  }
-  return members;
+  const extensions = Object.entries(details).filter(([name]) => !RESERVED_MEMBERS.has(name));
+  return Object.fromEntries(extensions.map(([name, value]) => [name, toJsonValue(value)]));
 }
 
-function problem(request: FastifyRequest, status: number, code: string, detail: string, details: Readonly<Record<string, unknown>> = {}): Problem {
+interface ProblemInput {
+  status: number;
+  code: string;
+  detail: string;
+  details?: Readonly<Record<string, unknown>>;
+}
+
+function toProblem(request: Request, { status, code, detail, details = {} }: ProblemInput): Problem {
+  const [path = request.url] = request.url.split("?");
   return {
     ...extensionMembers(details),
     type: `urn:chance:problem:${code.replaceAll("_", "-")}`,
     title: STATUS_CODES[status] ?? "Error",
     status,
     detail,
-    instance: request.url.split("?")[0] ?? request.url,
+    instance: path,
     code,
   };
 }
 
-function send(reply: FastifyReply, body: Problem, headers: Record<string, string> = {}): FastifyReply {
-  return reply.code(body.status).headers(headers).type(PROBLEM_CONTENT_TYPE).send(body);
+function sendProblem(reply: Reply, problem: Problem, headers: Record<string, string> = {}): Reply {
+  return reply.code(problem.status).headers(headers).type(PROBLEM_CONTENT_TYPE).send(problem);
 }
 
 /**
- * Errors that Fastify raises before a route matches (a path parameter over the limit, a malformed URL) are problem
- * details as well, with a fixed text: the message of Fastify repeats the whole URL.
+ * Fastify raises some errors before any route matches (a path parameter over the limit, a malformed URL). They become
+ * problems with fixed texts too, because Fastify's own message repeats the whole URL.
  */
-export function frameworkErrorHandler(error: FastifyError, request: FastifyRequest, reply: FastifyReply): void {
-  // The application's onSend hook does not run for these answers, so the header is set here.
+export function frameworkErrorHandler(error: FastifyError, request: Request, reply: Reply): void {
+  // The onSend hook does not run for these answers, so the header is added here.
   noStoreForApi(request, reply);
-  const status = typeof error.statusCode === "number" ? error.statusCode : 500;
-  if (status === 414) {
-    send(reply, problem(request, 414, "uri_too_long", "A path parameter is too long"));
-  } else if (status >= 400 && status < 500) {
-    send(reply, problem(request, status, "bad_request", "The request URL is invalid"));
-  } else {
-    send(reply, problem(request, 500, "internal_error", "The service failed to handle the request"));
-  }
+  const status = error.statusCode ?? 500;
+  let input: ProblemInput;
+  if (status === 414) input = { status, code: "uri_too_long", detail: "A path parameter is too long" };
+  else if (status >= 400 && status < 500) input = { status, code: "bad_request", detail: "The request URL is invalid" };
+  else input = { status: 500, code: "internal_error", detail: "The service failed to handle the request" };
+  sendProblem(reply, toProblem(request, input));
 }
 
-/** What an error means to a caller: the one place that maps an error to a status and a stable code. */
+/** What an error means to a caller: the single mapping from an error to a status and a stable code. */
 export interface ErrorDescription {
+  /** True for an error nobody anticipated: the caller gets a fixed text and the service logs the error. */
+  unexpected: boolean;
   status: number;
-  /** The stable machine-readable code, for example `not_found`. */
+  /** Stable machine-readable code, for example `not_found`. */
   code: string;
   detail: string;
-  /** Extension members of the error, not yet filtered; see extensionMembers. */
-  details: Readonly<Record<string, unknown>>;
-  /** Response headers of the answer. */
   headers: Record<string, string>;
-  /** True for an error nobody expected: the caller gets a fixed text and the service logs the error. */
-  unexpected: boolean;
+  /** Unfiltered extension members of the error; see extensionMembers. */
+  details: Readonly<Record<string, unknown>>;
 }
 
 export function describeError(error: FastifyError | HttpError): ErrorDescription {
   if (error instanceof HttpError) {
-    return { status: error.status, code: error.code, detail: error.message, details: {}, headers: error.headers, unexpected: false };
+    const { status, code, headers } = error;
+    return { unexpected: false, status, code, headers, detail: error.message, details: {} };
   }
-  const status = typeof error.statusCode === "number" ? error.statusCode : 500;
-  if (status >= 400 && status < 500) {
-    return { status, code: "bad_request", detail: error.message, details: {}, headers: {}, unexpected: false };
+  const status = error.statusCode ?? 500;
+  if (status < 400 || status >= 500) {
+    return {
+      unexpected: true,
+      status: 500,
+      code: "internal_error",
+      headers: {},
+      detail: "The service failed to handle the request",
+      details: {},
+    };
   }
-  return { status: 500, code: "internal_error", detail: "The service failed to handle the request", details: {}, headers: {}, unexpected: true };
+  return { unexpected: false, status, code: "bad_request", headers: {}, detail: error.message, details: {} };
 }
 
-/** The answer for a path or method no route has, a problem like every other API answer. */
-export function notFoundHandler(request: FastifyRequest, reply: FastifyReply): FastifyReply {
-  return send(reply, problem(request, 404, "not_found", "No such resource"));
+/** The answer for a path or method that no route serves; a problem like every other answer of the API. */
+export function notFoundHandler(request: Request, reply: Reply): Reply {
+  return sendProblem(reply, toProblem(request, { status: 404, code: "not_found", detail: "No such resource" }));
 }
 
 export function registerProblemHandlers(app: FastifyInstance): void {
   app.setNotFoundHandler(notFoundHandler);
-
   app.setErrorHandler((error: FastifyError | HttpError, request, reply) => {
-    const described = describeError(error);
-    if (described.unexpected) request.log.error({ err: error }, "Unhandled error");
-    return send(reply, problem(request, described.status, described.code, described.detail, described.details), described.headers);
+    const { headers, unexpected, ...input } = describeError(error);
+    if (unexpected) request.log.error({ err: error }, "Unhandled error");
+    return sendProblem(reply, toProblem(request, input), headers);
   });
 }

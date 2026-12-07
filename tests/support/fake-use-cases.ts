@@ -3,39 +3,39 @@ import { Writable } from "node:stream";
 import { createLogger } from "../../src/logger.js";
 import { buildApp } from "../../src/web/app.js";
 
-/** The application with a log sink and health checks a test can switch. */
+/** The application wired to an in-memory log and to health checks that a test can flip. */
 export async function createHarness() {
   const logLines: string[] = [];
-  let draining = false;
-  let pingFailure: Error | null = null;
-  const sink = new Writable({
-    write(chunk: Buffer, _encoding, callback) {
+  const logSink = new Writable({
+    write(chunk: Buffer, _encoding, done) {
       logLines.push(chunk.toString("utf8"));
-      callback();
+      done();
     },
   });
+
+  const state: { draining: boolean; pingError: Error | null } = { draining: false, pingError: null };
   const app = buildApp({
-    logger: createLogger("info", sink),
+    logger: createLogger("info", logSink),
     health: {
-      ping: () => (pingFailure === null ? Promise.resolve() : Promise.reject(pingFailure)),
-      isDraining: () => draining,
+      ping: () => (state.pingError ? Promise.reject(state.pingError) : Promise.resolve()),
+      isDraining: () => state.draining,
     },
   });
   await app.ready();
 
-  /** From now on the ping rejects with this error; null makes it work again. */
-  const failPing = (error: Error | null): void => {
-    pingFailure = error;
+  return {
+    app,
+    logLines,
+    /** Makes the ping reject with this error from now on; null repairs it. */
+    failPing: (error: Error | null): void => {
+      state.pingError = error;
+    },
+    /** Acts as if SIGTERM arrived and the drain delay is running (false: back to normal). */
+    setDraining: (value: boolean): void => {
+      state.draining = value;
+    },
+    close: (): Promise<void> => app.close(),
   };
-  /** Pretends the process got SIGTERM and is in the drain delay (or is running again). */
-  const setDraining = (value: boolean): void => {
-    draining = value;
-  };
-  const close = async (): Promise<void> => {
-    await app.close();
-  };
-
-  return { app, logLines, failPing, setDraining, close };
 }
 
 export type Harness = Awaited<ReturnType<typeof createHarness>>;
@@ -51,13 +51,18 @@ export interface Answer {
   body: Record<string, any> | null;
 }
 
-/** One request through the application, as a client would send it. */
-export async function call(h: Harness, method: "GET" | "POST", url: string, options: CallOptions = {}): Promise<Answer> {
+/** Sends one request through the application, the way a client would. */
+export async function call(h: Harness, method: "GET" | "POST", url: string, { body, headers }: CallOptions = {}): Promise<Answer> {
   const response = await h.app.inject({
     method,
     url,
-    ...(options.headers === undefined ? {} : { headers: options.headers }),
-    ...(options.body === undefined ? {} : { payload: options.body as object }),
+    ...(headers && { headers }),
+    ...(body !== undefined && { payload: body as object }),
   });
-  return { status: response.statusCode, headers: response.headers, body: response.body ? (JSON.parse(response.body) as Record<string, any>) : null };
+  const text = response.body;
+  return {
+    status: response.statusCode,
+    headers: response.headers,
+    body: text ? (JSON.parse(text) as Record<string, any>) : null,
+  };
 }
