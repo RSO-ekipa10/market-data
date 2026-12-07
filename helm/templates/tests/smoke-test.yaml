@@ -20,10 +20,10 @@ spec:
       command:
         - wget
         - -q
-        - -O
-        - "-"
         - -T
         - "5"
+        - -O
+        - "-"
         - {{ printf "http://%s:%v%s" $service .Values.service.port .Values.probes.readiness.path | quote }}
       securityContext:
         {{- include "market-data.containerSecurityContext" . | nindent 8 }}
