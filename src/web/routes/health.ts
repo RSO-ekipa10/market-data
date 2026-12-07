@@ -25,10 +25,13 @@ export function registerHealthRoutes(app: FastifyInstance, checks: HealthChecks)
   // shutdown.ts), and not ready while the ping fails.
   app.get("/health/ready", probe, async (request) => {
     if (checks.isDraining()) throw new HttpError(503, "shutting_down", "The service is shutting down");
-    await checks.ping().catch((error: unknown) => {
+    // try/catch rather than .catch(): a ping that throws before returning a promise is a 503 too, not a 500.
+    try {
+      await checks.ping();
+    } catch (error) {
       request.log.warn({ err: error }, "The ping failed");
       throw new HttpError(503, "not_ready", "The service is not ready");
-    });
+    }
     return UP;
   });
 }

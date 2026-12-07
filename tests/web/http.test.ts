@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../../src/logger.js";
+import { buildApp } from "../../src/web/app.js";
 import { createBaseApp } from "../../src/web/context.js";
 import { call, createHarness } from "../support/fake-use-cases.js";
 import type { Harness } from "../support/fake-use-cases.js";
@@ -123,5 +124,27 @@ describe("health probes", () => {
     expect(JSON.stringify(down.body)).not.toContain("connection refused");
     expect((await call(h, "GET", "/health/live")).status).toBe(200);
     expect((await call(h, "GET", "/health/startup")).status).toBe(200);
+  });
+
+  it("say not ready (503) when the ping throws instead of rejecting", async () => {
+    const app = buildApp({
+      logger: createLogger("silent"),
+      health: {
+        ping: () => {
+          throw new Error("pool is closed");
+        },
+        isDraining: () => false,
+      },
+    });
+    const answer = await app.inject({ method: "GET", url: "/health/ready" });
+    await app.close();
+    expect(answer.statusCode).toBe(503);
+    expect(answer.json()).toMatchObject({ code: "not_ready" });
+  });
+
+  it("write problem members in the order type, title, status, detail, instance, code", async () => {
+    h.setDraining(true);
+    const answer = await call(h, "GET", "/health/ready");
+    expect(Object.keys(answer.body ?? {})).toEqual(["type", "title", "status", "detail", "instance", "code"]);
   });
 });

@@ -41,6 +41,7 @@ describe("createShutdown", () => {
     const exit = vi.fn();
 
     const finished = createShutdown(steps, { logger: quietLogger, delayMs: 5000, exit })("SIGTERM");
+    expect(journal).toEqual(["drain"]);
     await vi.advanceTimersByTimeAsync(4999);
     expect(journal).toEqual(["drain"]);
     expect(exit).not.toHaveBeenCalled();

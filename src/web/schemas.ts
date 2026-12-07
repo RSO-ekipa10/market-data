@@ -5,20 +5,21 @@ const text = { type: "string" } as const;
 
 const fieldError = {
   type: "object",
-  properties: { message: text, field: text },
+  properties: { field: text, message: text },
 } as const;
 
-// Extension members are allowed next to the fixed ones, hence additionalProperties.
+// Extension members are allowed next to the fixed ones, hence additionalProperties. The serializer writes members in
+// this order, the same order problems.ts builds them in.
 export const problemSchema = {
   type: "object",
   additionalProperties: true,
   properties: {
-    status: { type: "integer" },
-    code: text,
-    title: text,
-    detail: text,
     type: text,
+    title: text,
+    status: { type: "integer" },
+    detail: text,
     instance: text,
+    code: text,
     errors: { type: "array", items: fieldError },
   },
 } as const;
