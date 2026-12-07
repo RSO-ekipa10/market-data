@@ -1,11 +1,12 @@
 import type { FastifyError } from "fastify";
 import { describe, expect, it } from "vitest";
-import { HttpError, describeError, extensionMembers } from "../../src/web/problems.js";
+import { HttpError, describeError, extensionMembers, frameworkErrorHandler } from "../../src/web/problems.js";
 import { createLogger } from "../../src/logger.js";
 import { createBaseApp } from "../../src/web/context.js";
 
-const frameworkError = (statusCode: number | undefined, message: string): FastifyError =>
-  Object.assign(new Error(message), { code: "FST_ERR_TEST", name: "FastifyError", statusCode });
+// statusCode is typed as a number, but a library or plugin may set any value at run time.
+const frameworkError = (statusCode: unknown, message: string): FastifyError =>
+  Object.assign(new Error(message), { code: "FST_ERR_TEST", name: "FastifyError", statusCode }) as FastifyError;
 
 describe("describeError", () => {
   it("passes the status, code, message and headers of an HttpError through", () => {
@@ -29,7 +30,7 @@ describe("describeError", () => {
     });
   });
 
-  it.each([[500], [503], [undefined]])("hides the message of an error with status %s and marks it unexpected", (statusCode) => {
+  it.each([[500], [503], [undefined], ["404"], [null]])("hides the message of an error with status %s and marks it unexpected", (statusCode) => {
     expect(describeError(frameworkError(statusCode, "secret internals"))).toMatchObject({
       unexpected: true,
       status: 500,
@@ -75,5 +76,21 @@ describe("error handler of the application", () => {
     expect(limited.headers["cache-control"]).toBe("private, no-store");
     expect(JSON.parse(limited.body)).toMatchObject({ code: "slow_down", type: "urn:chance:problem:slow-down" });
     await app.close();
+  });
+});
+
+describe("frameworkErrorHandler", () => {
+  it.each([[undefined], ["414"], ["400"]])("answers an error with status %s as a 500 internal_error", async (statusCode) => {
+    const app = createBaseApp({ logger: createLogger("silent"), bodyLimit: 1024 });
+    app.get("/v1/early", (request, reply) => {
+      frameworkErrorHandler(frameworkError(statusCode, "/v1/early?token=abc"), request, reply);
+    });
+
+    const answer = await app.inject({ method: "GET", url: "/v1/early" });
+    await app.close();
+
+    expect(answer.statusCode).toBe(500);
+    expect(JSON.parse(answer.body)).toMatchObject({ status: 500, code: "internal_error" });
+    expect(answer.headers["cache-control"]).toBe("private, no-store");
   });
 });

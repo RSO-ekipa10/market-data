@@ -81,6 +81,11 @@ function sendProblem(reply: Reply, problem: Problem, headers: Record<string, str
   return reply.code(problem.status).headers(headers).type(PROBLEM_CONTENT_TYPE).send(problem);
 }
 
+/** The error's HTTP status; libraries and plugins sometimes set a non-number statusCode, which counts as a 500. */
+function statusOf(error: FastifyError): number {
+  return typeof error.statusCode === "number" ? error.statusCode : 500;
+}
+
 /**
  * Fastify raises some errors before any route matches (a path parameter over the limit, a malformed URL). They become
  * problems with fixed texts too, because Fastify's own message repeats the whole URL.
@@ -88,7 +93,7 @@ function sendProblem(reply: Reply, problem: Problem, headers: Record<string, str
 export function frameworkErrorHandler(error: FastifyError, request: Request, reply: Reply): void {
   // The onSend hook does not run for these answers, so the header is added here.
   noStoreForApi(request, reply);
-  const status = error.statusCode ?? 500;
+  const status = statusOf(error);
   let input: ProblemInput;
   if (status === 414) input = { status, code: "uri_too_long", detail: "A path parameter is too long" };
   else if (status >= 400 && status < 500) input = { status, code: "bad_request", detail: "The request URL is invalid" };
@@ -114,7 +119,7 @@ export function describeError(error: FastifyError | HttpError): ErrorDescription
     const { status, code, headers } = error;
     return { unexpected: false, status, code, headers, detail: error.message, details: {} };
   }
-  const status = error.statusCode ?? 500;
+  const status = statusOf(error);
   if (status < 400 || status >= 500) {
     return {
       unexpected: true,
