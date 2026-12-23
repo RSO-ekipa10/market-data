@@ -8,7 +8,7 @@ export const PROBLEM_CONTENT_TYPE = "application/problem+json";
 const API_PATH = /^\/v1(?:[/?]|$)/;
 
 /**
- * INF-02: answers that may contain private data must not be cached by anyone. Every /v1/ answer gets the header, also
+ * Answers that may contain private data must not be cached by anyone. Every /v1/ answer gets the header, also
  * problem details and the 404 for unknown paths; the health probes get none.
  */
 export function noStoreForApi(request: Request, reply: Reply): void {
