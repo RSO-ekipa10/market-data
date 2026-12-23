@@ -65,7 +65,7 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 
 | Folder | Holds | May import |
 |---|---|---|
-| `src/domain` | How consumed events are read, units, tenant schema names | nothing |
+| `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
 | `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
 | `src/main.ts` | Composition root: configuration, logger, web application, shutdown | everything |
