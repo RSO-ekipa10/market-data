@@ -2,8 +2,17 @@
 
 The read side of **Chance**, meant to serve market lists and price history per tenant.
 
-The repository holds the service skeleton so far: typed configuration, JSON logs, graceful shutdown, problem details
-(RFC 9457), the health probes, an image and a chart. It serves no market data yet.
+So far the repository holds the service skeleton (typed configuration, JSON logs, graceful shutdown, problem details of
+RFC 9457, the health probes, an image and a chart) and the rules that turn the events of the other services into market
+data. Nothing reads the events yet, and no market data is served.
+
+## Units
+
+As in the other services (ADR-055), every quantity is an exact integer in micro-units and its JSON field ends in
+`Micro`. A price is **microcredits per share of YES**, `10000` (0.01) to `990000` (0.99); the NO price is always
+`1000000` minus it. A volume is microcredits traded (1 credit = 1 000 000). Sums are checked, never floating point. A
+trade's price is accepted as trading's contract publishes it (any integer of the range); a market's starting price,
+which markets sends as a decimal with two places, is converted exactly.
 
 ## Configuration
 
@@ -56,6 +65,8 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 
 | Folder | Holds | May import |
 |---|---|---|
+| `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
+| `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
 | `src/main.ts` | Composition root: configuration, logger, web application, shutdown | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |

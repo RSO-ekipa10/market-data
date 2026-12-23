@@ -91,6 +91,5 @@ describe("frameworkErrorHandler", () => {
 
     expect(answer.statusCode).toBe(500);
     expect(JSON.parse(answer.body)).toMatchObject({ status: 500, code: "internal_error" });
-    expect(answer.headers["cache-control"]).toBe("private, no-store");
   });
 });

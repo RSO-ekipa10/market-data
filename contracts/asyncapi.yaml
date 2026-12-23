@@ -1,0 +1,239 @@
+asyncapi: 3.0.0
+info:
+  title: Chance market-data consumed events
+  version: 0.1.0
+  description: |
+    What market-data reads from NATS JetStream; it publishes nothing. The publishers own these events (CloudEvents 1.0,
+    structured JSON; copies of their contracts are in contracts/external). Only the fields listed here are read, and
+    anything else in a message is ignored.
+
+    For the MARKETS and TRADING streams (ADR-058):
+
+    - A message that has the attributes `Envelope` requires is kept for its tenant. Without them it cannot be attributed.
+    - It is applied to the read model when its type is one of those listed and its data is valid. Other types are only
+      kept. A later version of a listed type, or a listed type with invalid data, is kept and reported as a warning.
+    - `data.tenantId`, when present, has to name the tenant of `tenantid`.
+
+    Delivery may repeat and reorder events. The status of a market follows the highest `version` seen, and markets gives
+    every status change its own higher one. Trades are told apart by market and `tradeSequence`.
+defaultContentType: application/json
+servers:
+  jetstream:
+    host: nats:4222
+    protocol: nats
+    description: The cluster's NATS server
+
+channels:
+  tenants:
+    address: chance.tenants.TenantCreated.{tenantId}
+    description: Stream TENANTS. Announces the tenants that need a database schema.
+    parameters:
+      tenantId:
+        description: Tenant UUID
+    messages:
+      TenantCreated:
+        $ref: '#/components/messages/TenantCreated'
+  markets:
+    address: chance.markets.{event}.{tenantId}
+    description: |
+      Stream MARKETS. Opening a market creates its summary and the first price point; closing and resolving change its
+      status. After resolution the YES price is 1000000 or 0, according to the outcome.
+    parameters:
+      event:
+        enum: [MarketOpened, MarketClosed, MarketResolved]
+      tenantId:
+        description: Tenant UUID
+    messages:
+      MarketOpened:
+        $ref: '#/components/messages/MarketOpened'
+      MarketClosed:
+        $ref: '#/components/messages/MarketClosed'
+      MarketResolved:
+        $ref: '#/components/messages/MarketResolved'
+  trading:
+    address: chance.trading.TradeExecuted.{tenantId}
+    description: Stream TRADING. Each trade adds a price point and its cost to the market's volume.
+    parameters:
+      tenantId:
+        description: Tenant UUID
+    messages:
+      TradeExecuted:
+        $ref: '#/components/messages/TradeExecuted'
+
+operations:
+  createTenantSchema:
+    action: receive
+    channel:
+      $ref: '#/channels/tenants'
+  followMarkets:
+    action: receive
+    channel:
+      $ref: '#/channels/markets'
+  followTrades:
+    action: receive
+    channel:
+      $ref: '#/channels/trading'
+
+components:
+  messages:
+    TenantCreated:
+      summary: A tenant was registered
+      payload:
+        $ref: '#/components/schemas/TenantCreatedEvent'
+    MarketOpened:
+      summary: A market accepts trades
+      payload:
+        $ref: '#/components/schemas/MarketOpenedEvent'
+    MarketClosed:
+      summary: A market stopped accepting trades
+      payload:
+        $ref: '#/components/schemas/MarketClosedEvent'
+    MarketResolved:
+      summary: The outcome of a market is known
+      payload:
+        $ref: '#/components/schemas/MarketResolvedEvent'
+    TradeExecuted:
+      summary: A trade moved the price
+      payload:
+        $ref: '#/components/schemas/TradeExecutedEvent'
+
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    Instant:
+      type: string
+      format: date-time
+    Counter:
+      type: integer
+      minimum: 1
+
+    Envelope:
+      type: object
+      required: [specversion, id, type, tenantid]
+      properties:
+        specversion:
+          const: '1.0'
+        id:
+          description: Stays the same when the event is delivered again
+          $ref: '#/components/schemas/Uuid'
+        type:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tenantid:
+          $ref: '#/components/schemas/Uuid'
+        correlationid:
+          type: string
+        data:
+          type: object
+
+    TenantCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - properties:
+            type:
+              const: si.chance.tenants.TenantCreated.v1
+    MarketOpenedEvent:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - required: [data]
+          properties:
+            type:
+              const: si.chance.markets.MarketOpened.v1
+            data:
+              $ref: '#/components/schemas/Opening'
+    MarketClosedEvent:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - required: [data]
+          properties:
+            type:
+              const: si.chance.markets.MarketClosed.v1
+            data:
+              $ref: '#/components/schemas/Closing'
+    MarketResolvedEvent:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - required: [data]
+          properties:
+            type:
+              const: si.chance.markets.MarketResolved.v1
+            data:
+              $ref: '#/components/schemas/Resolution'
+    TradeExecutedEvent:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - required: [data]
+          properties:
+            type:
+              const: si.chance.trading.TradeExecuted.v1
+            data:
+              $ref: '#/components/schemas/Trade'
+
+    Opening:
+      type: object
+      required: [marketId, question, startingPrice, closeTime, openedAt, version]
+      properties:
+        marketId:
+          $ref: '#/components/schemas/Uuid'
+        question:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Surrounding spaces are dropped before the code points are counted
+        startingPrice:
+          type: number
+          minimum: 0.01
+          maximum: 0.99
+          description: YES price in credits, no more than two decimals
+        closeTime:
+          $ref: '#/components/schemas/Instant'
+        openedAt:
+          description: When the price series begins
+          $ref: '#/components/schemas/Instant'
+        version:
+          $ref: '#/components/schemas/Counter'
+    Closing:
+      type: object
+      required: [marketId, closedAt, version]
+      properties:
+        marketId:
+          $ref: '#/components/schemas/Uuid'
+        closedAt:
+          $ref: '#/components/schemas/Instant'
+        version:
+          $ref: '#/components/schemas/Counter'
+    Resolution:
+      type: object
+      required: [marketId, outcome, resolvedAt, version]
+      properties:
+        marketId:
+          $ref: '#/components/schemas/Uuid'
+        outcome:
+          enum: ['YES', 'NO']
+        resolvedAt:
+          $ref: '#/components/schemas/Instant'
+        version:
+          $ref: '#/components/schemas/Counter'
+    Trade:
+      type: object
+      required: [marketId, tradeSequence, yesPriceMicro, costMicro, executedAt]
+      properties:
+        marketId:
+          $ref: '#/components/schemas/Uuid'
+        tradeSequence:
+          description: Position of the trade in its market, starting at 1
+          $ref: '#/components/schemas/Counter'
+        yesPriceMicro:
+          type: integer
+          minimum: 10000
+          maximum: 990000
+          description: YES price after the trade, in microcredits per share
+        costMicro:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: Traded amount in microcredits
+        executedAt:
+          $ref: '#/components/schemas/Instant'
