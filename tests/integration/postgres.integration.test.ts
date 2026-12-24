@@ -11,6 +11,7 @@ import type { MigrationFolders } from "../../src/adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "../../src/adapters/postgres/postgres-store.js";
 import { tenantSchemaName } from "../../src/domain/tenant.js";
 import { applyToVersion } from "../../src/usecases/apply-event.js";
+import { TenantNotReady } from "../../src/usecases/errors.js";
 import { RAIN, marketOpened, minute, projected } from "../support/fakes.js";
 import { describeStore } from "../support/store-contract.js";
 
@@ -197,6 +198,23 @@ describe("the schema", () => {
     }
     const report = await runMigrations(pool, logger, folders);
     expect(report.tenants[SCHEMA]).toEqual(["002_note.sql"]);
+  });
+
+  it("answers that a tenant is not ready while its upgrade cannot get a table lock, and upgrades it later", async () => {
+    const id = "00000000-0000-7000-8000-000000000003";
+    await store.ensureTenant(id, minute(0));
+    const folders = await withExtraMigration("004_label.sql", "ALTER TABLE market_summaries ADD COLUMN label text;");
+    const newer = new PostgresStore(pool, logger, folders);
+    const reader = await pool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query(`SELECT 1 FROM ${tenantSchemaName(id)}.market_summaries`);
+      await expect(newer.findTenant(id)).rejects.toBeInstanceOf(TenantNotReady);
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+    expect(await newer.findTenant(id)).not.toBeNull();
   });
 
   it("brings a tenant that an older version provisioned up to date on first use", async () => {

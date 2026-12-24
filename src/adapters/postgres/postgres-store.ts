@@ -12,8 +12,9 @@ import type { MarketQueries, ProjectionWriter, VersionUpkeep } from "../../useca
 import type { Logger } from "../../usecases/ports/runtime.js";
 import type { ServiceData, Store, TenantData, TenantDirectory, TenantStore } from "../../usecases/ports/store.js";
 import type { VersionRecord, VersionRegistry } from "../../usecases/ports/versions.js";
+import { TenantNotReady } from "../../usecases/errors.js";
 import { withClient } from "./connection.js";
-import { MIGRATIONS_DIRS, provisionTenantSchema, upgradeTenantSchema } from "./migrate.js";
+import { MIGRATIONS_DIRS, isLockTimeout, provisionTenantSchema, upgradeTenantSchema } from "./migrate.js";
 import type { MigrationFolders } from "./migrate.js";
 
 /** A pool, or a connection that belongs to one open transaction. */
@@ -519,7 +520,9 @@ export class PostgresStore implements Store {
         (error: unknown) => {
           // A failed check is repeated by the next call.
           this.checked.delete(id);
-          throw error;
+          if (!isLockTimeout(error)) throw error;
+          this.logger.warn({ err: error, tenantId: id }, "A tenant's schema could not be upgraded yet");
+          throw new TenantNotReady();
         },
       );
       this.checked.set(id, check);

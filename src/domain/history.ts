@@ -15,6 +15,7 @@ const WIDTH_MS = {
 } as const;
 
 export type Interval = keyof typeof WIDTH_MS;
+export const INTERVALS = Object.keys(WIDTH_MS) as Interval[];
 
 /** For a store that buckets the points itself. */
 export function bucketWidthMs(interval: Interval): number {
@@ -86,10 +87,15 @@ export interface HistoryWindow {
   bucketCount: number;
 }
 
+/** Years 0000 to 9999, all that a date-time can write; an offset in a request can lead out of them. */
+export function isWritableTime(ms: number): boolean {
+  return Number.isInteger(ms) && ms >= -62_167_219_200_000 && ms <= 253_402_300_799_999;
+}
+
 // An invalid Date would pass every comparison below; a leap second in a request parses to one.
 function timeOf(value: Date, field: "from" | "to"): number {
   const time = value.getTime();
-  if (Number.isNaN(time)) throw new DomainError("invalid_range", `${field} must be a valid date-time`, field);
+  if (!isWritableTime(time)) throw new DomainError("invalid_range", `${field} must be a valid date-time`, field);
   return time;
 }
 
@@ -104,6 +110,7 @@ export function historyWindow({ interval = "1h", from, to, openedAt, now, maxBuc
     const opened = Math.floor(openedAt.getTime() / width);
     // At least one bucket, also for a market that opened at or after the end.
     first = Math.min(Math.max(opened, after - maxBuckets), after - 1);
+    if (!isWritableTime(first * width)) throw new DomainError("invalid_range", "to is too early", "to");
   } else {
     const fromMs = timeOf(from, "from");
     if (fromMs >= endMs) throw new DomainError("invalid_range", "from must be before to", "from");

@@ -1,5 +1,5 @@
 import { DomainError } from "../domain/errors.js";
-import { bucketStart, bucketWidthMs, historyWindow } from "../domain/history.js";
+import { bucketStart, bucketWidthMs, historyWindow, isWritableTime } from "../domain/history.js";
 import type { Candle, HistoryWindow, Interval } from "../domain/history.js";
 import { HistoryPaused, ValidationFailed } from "./errors.js";
 import { findMarketForRead } from "./get-market.js";
@@ -39,10 +39,7 @@ type Position = Range & { next: Date };
 /** More buckets than any setting allows, so a made-up cursor cannot ask for the whole history in one-minute steps. */
 const CURSOR_MAX_BUCKETS = 10_001;
 
-/** The times a cursor may hold: years 0000 to 9999, as in the events. */
-function isTime(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= -62_167_219_200_000 && value <= 253_402_300_799_999;
-}
+const isTime = (value: unknown): value is number => typeof value === "number" && isWritableTime(value);
 
 /**
  * The cursor keeps the range the first page resolved: a later page does not move with the clock, and is not measured

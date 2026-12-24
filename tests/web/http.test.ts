@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../../src/logger.js";
-import { buildApp } from "../../src/web/app.js";
 import { createBaseApp } from "../../src/web/context.js";
-import { call, createHarness } from "../support/fake-use-cases.js";
-import type { Harness } from "../support/fake-use-cases.js";
+import { registerHealthRoutes } from "../../src/web/routes/health.js";
+import { call, createHarness } from "../support/harness.js";
+import type { Harness } from "../support/harness.js";
 
 let h: Harness;
 beforeAll(async () => {
@@ -41,7 +41,7 @@ describe("correlation (X-Correlation-Id)", () => {
   });
 });
 
-describe("Cache-Control (INF-02)", () => {
+describe("Cache-Control", () => {
   it("is private, no-store on every /v1/ answer, the 404 of an unknown path included", async () => {
     const unknown = await call(h, "GET", API);
     expect(unknown.status).toBe(404);
@@ -127,14 +127,12 @@ describe("health probes", () => {
   });
 
   it("say not ready (503) when the ping throws instead of rejecting", async () => {
-    const app = buildApp({
-      logger: createLogger("silent"),
-      health: {
-        ping: () => {
-          throw new Error("pool is closed");
-        },
-        isDraining: () => false,
+    const app = createBaseApp({ logger: createLogger("silent"), bodyLimit: 1024 });
+    registerHealthRoutes(app, {
+      ping: () => {
+        throw new Error("pool is closed");
       },
+      isDraining: () => false,
     });
     const answer = await app.inject({ method: "GET", url: "/health/ready" });
     await app.close();

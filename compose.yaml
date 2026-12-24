@@ -1,0 +1,47 @@
+# What market-data needs to run on a developer machine: PostgreSQL and NATS with JetStream.
+#   docker compose up -d
+#   npm run build
+#   APP_ENV=local DATABASE_URL=postgres://market_data:market_data@localhost:5432/market_data NATS_URL=nats://localhost:4222 npm start
+# Or the service in a container as well:
+#   docker compose --profile app up --build      (the API then answers on port 8083)
+# Tokens are checked against a Keycloak of the identity repository on port 8081 of the host. The other services' stacks
+# use the same ports for PostgreSQL and NATS, so run one at a time.
+# With a database a tenant exists only once its TenantCreated or a market event has arrived, so publish to the same NATS.
+name: chance-market-data
+
+services:
+  nats:
+    image: nats:2.15.2-alpine
+    command: ["--jetstream", "--store_dir", "/data"]
+    volumes: ["streams:/data"]
+    ports: ["127.0.0.1:4222:4222"]
+
+  postgres:
+    image: postgres:18.6-alpine
+    volumes: ["database:/var/lib/postgresql"]
+    ports: ["127.0.0.1:5432:5432"]
+    environment:
+      POSTGRES_USER: market_data
+      POSTGRES_PASSWORD: market_data # hooks:allow local development only
+      POSTGRES_DB: market_data
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "market_data"], interval: 5s, retries: 10}
+
+  market-data:
+    profiles: [app]
+    build: .
+    ports: ["127.0.0.1:8083:8080"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      DATABASE_URL: postgres://market_data:market_data@postgres:5432/market_data # hooks:allow local development only
+      NATS_URL: nats://nats:4222
+      APP_ENV: local
+      # The issuer is what the tokens say; the keys are fetched from the host.
+      AUTH_ISSUER: http://localhost:8081/realms/chance
+      AUTH_JWKS_URL: http://host.docker.internal:8081/realms/chance/protocol/openid-connect/certs
+    depends_on:
+      nats: {condition: service_started}
+      postgres: {condition: service_healthy}
+
+volumes:
+  streams:
+  database:

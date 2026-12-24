@@ -4,3 +4,5 @@ replicaCount: 1
 
 env:
   APP_ENV: production
+  # The issuer of the deployed identity provider, as its tokens name it. Empty, the Pod does not start.
+  AUTH_ISSUER: ""

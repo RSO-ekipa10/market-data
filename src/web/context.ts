@@ -100,9 +100,10 @@ export function createBaseApp(options: { logger: PinoLogger; bodyLimit: number }
   useStrictBodyValidation(app);
   allowEmptyJsonBody(app);
   recordRoutes(app);
+  app.decorateRequest("caller", null);
   correlateRequests(app);
 
-  // INF-02: every /v1/ answer carries Cache-Control: private, no-store (see noStoreForApi).
+  // Every /v1/ answer carries Cache-Control: private, no-store (see noStoreForApi).
   app.addHook("onSend", (request, reply, payload, done) => {
     noStoreForApi(request, reply);
     done(null, payload);
