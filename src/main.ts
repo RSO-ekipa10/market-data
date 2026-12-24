@@ -2,6 +2,8 @@ import { createRemoteJWKSet } from "jose";
 import type pg from "pg";
 import { InboxPurge } from "./adapters/maintenance.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
+import { createMarketDataMetrics } from "./adapters/metrics/market-data-metrics.js";
+import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
 import { JetStreamConsumer, MARKETS_CONSUMER, TENANTS_CONSUMER, TRADING_CONSUMER } from "./adapters/nats/jetstream-consumer.js";
 import type { JetStreamConsumerOptions } from "./adapters/nats/jetstream-consumer.js";
 import { handleMarketMessage, handleTenantMessage } from "./adapters/nats/message-handlers.js";
@@ -13,6 +15,7 @@ import { ConfigError, loadConfig, runtimeKeysInEnv } from "./config.js";
 import type { Config } from "./config.js";
 import { createLogger } from "./logger.js";
 import { createShutdown, registerShutdownSignals } from "./shutdown.js";
+import type { ProjectionMeter } from "./usecases/ports/metrics.js";
 import type { Logger } from "./usecases/ports/runtime.js";
 import type { Store } from "./usecases/ports/store.js";
 import { GetHistory } from "./usecases/get-history.js";
@@ -21,6 +24,8 @@ import { ListMarkets } from "./usecases/list-markets.js";
 import { ProvisionTenant } from "./usecases/provision-tenant.js";
 import { RecordEvent } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
+import { tenantOfRequest } from "./web/auth.js";
+import { ERROR_CODES } from "./web/graphql/errors.js";
 
 // Composition root: the only place that wires configuration, logger, store, consumers and web application together.
 
@@ -46,14 +51,14 @@ async function migrateWhenReachable(pool: pg.Pool, logger: Logger): Promise<void
 }
 
 /** One consumer for each stream; none without a broker, which only APP_ENV=local may leave out. */
-function buildConsumers(url: string | null, store: Store, logger: Logger): JetStreamConsumer[] {
+function buildConsumers(url: string | null, store: Store, meter: ProjectionMeter, logger: Logger): JetStreamConsumer[] {
   if (url === null) {
     logger.warn({}, "NATS_URL is not set: no events are consumed (APP_ENV=local)");
     return [];
   }
   const deps = { store, clock: systemClock, logger };
   const tenants = new ProvisionTenant(deps);
-  const events = new RecordEvent(deps);
+  const events = new RecordEvent({ ...deps, meter });
   const consumer = (spec: typeof TENANTS_CONSUMER, handle: JetStreamConsumerOptions["handle"]): JetStreamConsumer =>
     new JetStreamConsumer({ url, spec, handle, parking: store.direct.parking, clock: systemClock, logger });
 
@@ -108,14 +113,19 @@ async function start(): Promise<void> {
   // Set by the first shutdown step; readiness reports it.
   let draining = false;
 
+  const metrics = createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined });
+  const marketData = createMarketDataMetrics(metrics.registry, ERROR_CODES);
+
   // Without a broker nothing is consumed, so a local run takes its events over HTTP.
   const deps = { store, clock: systemClock, logger };
-  const local = config.isLocal && config.natsUrl === null ? { provisionTenant: new ProvisionTenant(deps), recordEvent: new RecordEvent(deps) } : undefined;
+  const local = config.isLocal && config.natsUrl === null ? { provisionTenant: new ProvisionTenant(deps), recordEvent: new RecordEvent({ ...deps, meter: marketData.projection }) } : undefined;
   if (local) logger.warn({}, "POST /local/events takes events in place of the broker (APP_ENV=local)");
 
   const { jwksUrl, issuer, audience, rolesClaim, tenantClaim } = config.auth;
   const app = buildApp({
     logger,
+    metrics,
+    onGraphqlError: marketData.graphqlError,
     health: { ping: () => store.ping(), isDraining: () => draining },
     auth: { issuer, audience, rolesClaim, tenantClaim, getKey: createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) },
     local,
@@ -126,10 +136,12 @@ async function start(): Promise<void> {
       getHistory: new GetHistory({ store, clock: systemClock, rules: () => runtime.settings.history }),
     },
   });
+  const metricsServer = await startMetricsServer(metrics.registry, { port: config.metricsPort });
+  logger.info({ port: metricsServer.port }, "Serving GET /metrics");
   await app.listen({ host: "0.0.0.0", port: config.port });
   logger.info({ port: config.port }, "Listening");
 
-  const consumers = buildConsumers(config.natsUrl, store, logger);
+  const consumers = buildConsumers(config.natsUrl, store, marketData.projection, logger);
   for (const consumer of consumers) consumer.start();
   const inboxPurge = new InboxPurge({ inbox: store.direct.inbox, clock: systemClock, logger });
   inboxPurge.start();
@@ -140,7 +152,11 @@ async function start(): Promise<void> {
       drain: () => {
         draining = true;
       },
-      closeServer: () => app.close(),
+      // The metrics go after the API, so that the requests being finished can still be scraped.
+      closeServer: async () => {
+        await app.close();
+        await metricsServer.close();
+      },
       stopConsumers: async () => {
         await Promise.all(consumers.map((consumer) => consumer.stop()));
       },

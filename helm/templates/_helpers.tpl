@@ -66,6 +66,7 @@ runAsGroup: {{ .uid }}
 {{- define "market-data.containerRuntime" -}}
 ports:
   - {name: http, containerPort: {{ .Values.service.port }}, protocol: TCP}
+  - {name: metrics, containerPort: {{ .Values.metrics.port }}, protocol: TCP}
 envFrom:
   - configMapRef: {name: {{ include "market-data.resourceName" . }}}
   - secretRef: {name: {{ .Values.existingSecret }}, optional: true}
@@ -80,9 +81,12 @@ volumeMounts:
   - {name: runtime, mountPath: {{ include "market-data.runtimeDir" . }}, readOnly: true}
 {{- end -}}
 
-{{/* Pod template annotations: the checksum of the ConfigMap, then whatever the values add. */}}
+{{/* Pod template annotations: the checksum of the ConfigMap, where Prometheus scrapes, then whatever the values add. */}}
 {{- define "market-data.podAnnotations" -}}
 checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+prometheus.io/scrape: "true"
+prometheus.io/port: {{ quote .Values.metrics.port }}
+prometheus.io/path: /metrics
 {{- with .Values.podAnnotations }}
 {{ toYaml . }}
 {{- end }}

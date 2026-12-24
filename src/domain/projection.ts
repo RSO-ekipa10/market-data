@@ -92,6 +92,11 @@ export function updateSummary(summary: MarketSummary, event: ProjectionEvent, is
   }
 }
 
+/** How many trades below the highest sequence seen have not arrived; sequences count from 1. */
+export function missingTrades({ lastTrade, tradeCount }: MarketSummary): number {
+  return (lastTrade?.sequence ?? 0) - tradeCount;
+}
+
 /** A summary with enough in it to be shown. */
 export type ListedMarket = MarketSummary & { status: MarketStatus; opening: NonNullable<MarketSummary["opening"]> };
 

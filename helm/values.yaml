@@ -6,8 +6,9 @@
 existingSecret: market-data-env
 
 # Non-secret startup settings, all strings, rendered into a ConfigMap. The environment is read at start, so a change
-# rolls the Pods. PORT comes from service.port, RUNTIME_CONFIG_FILE from the mounted volume and the runtime keys from the
-# "runtime" block below; the schema refuses all of them here, so that no setting has two sources.
+# rolls the Pods. PORT comes from service.port, METRICS_PORT from metrics.port, RUNTIME_CONFIG_FILE from the mounted
+# volume and the runtime keys from the "runtime" block below; the schema refuses all of them here, so that no setting has
+# two sources.
 env:
   # After SIGTERM readiness answers 503 and the Pod keeps serving for this long before it closes. Together with the
   # 10 seconds a close may take, it has to fit into the Deployment's terminationGracePeriodSeconds (30).
@@ -45,6 +46,11 @@ runtime:
 service:
   port: 8080
 
+# GET /metrics, on a port that is never service.port and that the Service does not expose: Prometheus finds it on the
+# Pod by the scrape annotations.
+metrics:
+  port: 9464
+
 image:
   pullPolicy: IfNotPresent
   repository: docker.io/example/market-data
@@ -54,7 +60,7 @@ image:
 
 replicaCount: 1
 
-# Added to the Pod template; the pipeline puts checksum/app-env here.
+# Added to the Pod template; the pipeline puts checksum/app-env here. The prometheus.io/* ones are the chart's own.
 podAnnotations: {}
 
 # A rebuild of the read model runs as a second Node process inside the container, so the limit holds that process next
@@ -94,6 +100,9 @@ networkPolicy:
       port: 8080
     dnsNamespaceLabels:
       kubernetes.io/metadata.name: kube-system
+  # Where Prometheus runs: every Pod of this namespace may reach the metrics port.
+  metrics:
+    namespace: monitoring
 
 # "helm test" runs this image after each deploy to call the readiness endpoint through the Service.
 smokeTest:

@@ -55,6 +55,8 @@ export interface Config {
   isLocal: boolean;
   /** Port of the HTTP server, shared by the API and the health probes. */
   port: number;
+  /** Where GET /metrics listens; never the API port. */
+  metricsPort: number;
   logLevel: string;
   shutdownDelayMs: number;
   /** Null only when isLocal: data is then kept in memory. */
@@ -163,6 +165,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const isLocal = appEnv === "local";
 
   const port = reader.int("PORT", 8080, { min: 1, max: 65535 });
+  const metricsPort = reader.int("METRICS_PORT", 9464, { min: 1, max: 65535 });
+  if (metricsPort === port) reader.problems.push("METRICS_PORT must differ from PORT");
   const { logLevel, history } = readRuntime(reader, DEFAULTS);
   // Nothing routes traffic to a local run, so there is nobody to wait for.
   const shutdownDelayMs = reader.int("SHUTDOWN_DELAY_MS", isLocal ? 0 : 5000, { min: 0, max: MAX_SHUTDOWN_DELAY_MS });
@@ -189,7 +193,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const runtimeConfigPollMs = reader.int("RUNTIME_CONFIG_POLL_MS", 10_000, { min: 1000, max: 3_600_000 });
 
   if (reader.problems.length > 0) throw new ConfigError(reader.problems);
-  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, runtimeConfigFile, runtimeConfigPollMs, auth, history, graphql };
+  return { appEnv, isLocal, port, metricsPort, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, runtimeConfigFile, runtimeConfigPollMs, auth, history, graphql };
 }
 
 /** The runtime keys that the environment sets. */

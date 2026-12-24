@@ -4,7 +4,7 @@ import tseslint from "typescript-eslint";
 
 // Dependency rule (ADR-001): imports point inward. The domain knows no other layer and no framework or driver, use
 // cases know the domain and their ports, adapters never reach into the web layer.
-const FRAMEWORK_PACKAGES = ["fastify", "pg", "pg/*", "jose", "pino", "@nats-io/*"];
+const FRAMEWORK_PACKAGES = ["fastify", "pg", "pg/*", "jose", "pino", "prom-client", "@nats-io/*"];
 
 /** Globs that match a layer folder from anywhere, plus the relative forms for imports of `../layer`. */
 const layerGlobs = (...layers) => layers.flatMap((layer) => [`**/${layer}/**`, `../${layer}`, `../../${layer}`]);
