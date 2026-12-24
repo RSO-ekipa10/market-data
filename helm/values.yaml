@@ -64,6 +64,32 @@ probes:
   readiness: { path: /health/ready, periodSeconds: 10, timeoutSeconds: 4, failureThreshold: 3 }
   liveness: { path: /health/live, periodSeconds: 10, timeoutSeconds: 1, failureThreshold: 3 }
 
+# Admits only the API gateway to the port and lets the Pods reach only what they use. It needs a network policy engine in
+# the cluster and labels that match the shared Pods: a label that matches nothing blocks the service. The destinations run
+# in the release's namespace; a database outside the cluster would need an ipBlock instead.
+networkPolicy:
+  enabled: false
+  gatewayNamespaceLabels:
+    kubernetes.io/metadata.name: gateway
+  gatewayPodLabels:
+    app.kubernetes.io/name: traefik
+  egress:
+    postgres:
+      podLabels:
+        app.kubernetes.io/name: postgres
+      port: 5432
+    nats:
+      podLabels:
+        app.kubernetes.io/name: nats
+      port: 4222
+    # The signing keys of the tokens.
+    keycloak:
+      podLabels:
+        app.kubernetes.io/name: identity
+      port: 8080
+    dnsNamespaceLabels:
+      kubernetes.io/metadata.name: kube-system
+
 # "helm test" runs this image after each deploy to call the readiness endpoint through the Service.
 smokeTest:
   image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4

@@ -3,8 +3,22 @@
   "title": "Values of the market-data chart",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "replicaCount", "service", "existingSecret", "env", "runtime", "resources", "probes", "smokeTest"],
+  "required": ["image", "replicaCount", "service", "existingSecret", "env", "runtime", "resources", "probes", "networkPolicy", "smokeTest"],
   "definitions": {
+    "labels": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string" }
+    },
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["podLabels", "port"],
+      "properties": {
+        "podLabels": { "$ref": "#/definitions/labels" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
     "memory": {
       "type": "object",
       "required": ["memory"],
@@ -192,6 +206,27 @@
         },
         "liveness": {
           "$ref": "#/definitions/probe"
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "gatewayNamespaceLabels", "gatewayPodLabels", "egress"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "gatewayNamespaceLabels": { "$ref": "#/definitions/labels" },
+        "gatewayPodLabels": { "$ref": "#/definitions/labels" },
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["postgres", "nats", "keycloak", "dnsNamespaceLabels"],
+          "properties": {
+            "postgres": { "$ref": "#/definitions/destination" },
+            "nats": { "$ref": "#/definitions/destination" },
+            "keycloak": { "$ref": "#/definitions/destination" },
+            "dnsNamespaceLabels": { "$ref": "#/definitions/labels" }
+          }
         }
       }
     },

@@ -12,3 +12,7 @@ runtime:
   LOG_LEVEL: info
   HISTORY_MAX_POINTS: "1000"
   HISTORY_ENABLED: "true"
+
+# Only the gateway reaches the API, and the Pods reach only what they use.
+networkPolicy:
+  enabled: true
