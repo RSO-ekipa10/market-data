@@ -73,7 +73,8 @@ export function updateSummary(summary: MarketSummary, event: ProjectionEvent, is
   }
 
   const newer = change.version > summary.version;
-  const moved = (status: MarketStatus): MarketSummary => ({ ...summary, status, version: change.version });
+  // An outcome belongs to the status it came with, so a newer status drops it, whichever of the two arrived first.
+  const moved = (status: MarketStatus): MarketSummary => ({ ...summary, status, version: change.version, resolution: null });
   switch (change.kind) {
     case "opened": {
       const { question, closeTime, startingPriceMicro, at } = change;
