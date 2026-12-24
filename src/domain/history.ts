@@ -16,6 +16,11 @@ const WIDTH_MS = {
 
 export type Interval = keyof typeof WIDTH_MS;
 
+/** For a store that buckets the points itself. */
+export function bucketWidthMs(interval: Interval): number {
+  return WIDTH_MS[interval];
+}
+
 export function bucketStart(time: Date, interval: Interval): Date {
   const width = WIDTH_MS[interval];
   return new Date(Math.floor(time.getTime() / width) * width);

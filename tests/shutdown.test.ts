@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SHUTDOWN_TIMEOUT_MS, createShutdown, registerShutdownSignals } from "../src/shutdown.js";
 import type { ShutdownSteps } from "../src/shutdown.js";
-import type { Logger } from "../src/usecases/ports.js";
+import type { Logger } from "../src/usecases/ports/runtime.js";
 
 const quietLogger: Logger = { info() {}, warn() {}, error() {} };
 

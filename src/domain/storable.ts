@@ -27,3 +27,11 @@ export function isStorable(value: unknown): boolean {
 export function storableText(text: string): string {
   return text.replace(new RegExp(UNSTORABLE, "gu"), "\uFFFD");
 }
+
+const PARKED_REASON_LIMIT = 2000;
+
+/** The reason kept with a parked message: cut, so that a long error cannot bloat a row, and storable. */
+export function parkedReason(reason: string): string {
+  // Cut first: a surrogate pair split by the cut is then replaced too.
+  return storableText(reason.slice(0, PARKED_REASON_LIMIT));
+}

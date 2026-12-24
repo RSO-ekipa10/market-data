@@ -16,5 +16,5 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vitest.config.ts", "src", "tests"]
+  "include": ["vitest.config.ts", "vitest.integration.config.ts", "src", "tests"]
 }

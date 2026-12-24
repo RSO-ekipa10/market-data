@@ -1,4 +1,4 @@
-import type { Logger } from "./usecases/ports.js";
+import type { Logger } from "./usecases/ports/runtime.js";
 
 /** Upper bound for closing everything once the drain delay has passed. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000;

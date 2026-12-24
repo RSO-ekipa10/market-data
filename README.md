@@ -4,7 +4,7 @@ The read side of **Chance**, meant to serve market lists and price history per t
 
 So far the repository holds the service skeleton (typed configuration, JSON logs, graceful shutdown, problem details of
 RFC 9457, the health probes, an image and a chart) and the rules that turn the events of the other services into market
-data. Nothing reads the events yet, and no market data is served.
+data, and the store that keeps it. Nothing reads the events yet, and no market data is served.
 
 ## Units
 
@@ -16,6 +16,23 @@ which markets sends as a decimal with two places, is converted exactly.
 
 An event that PostgreSQL could not store (a NUL character or half a surrogate pair anywhere in it, or nesting beyond 32
 levels) is not kept for its tenant. A time whose year in UTC is outside 0000 to 9999 makes an event unreadable.
+
+## The read model
+
+Each tenant has a PostgreSQL schema of its own, so a query cannot reach another tenant's rows. In it:
+
+- `consumed_events` holds every consumed event as it arrived, append-only and never purged. It is what a rebuild reads.
+- `market_summaries` and `price_points` are the read model, in numbered versions. `projection_checkpoints` says which
+  version is active; a rebuild fills a second one beside it and then switches (ADR-058). Every read finds the active
+  version within its one statement.
+
+`applyToVersion` is the only code that writes an event into the read model. The history is bucketed in SQL as
+`toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same tests. The schema `shared` holds
+the tenant registry, the inbox of processed events and the parked messages.
+
+The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every tenant schema. An applied file never
+changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
+for longer.
 
 ## Configuration
 
@@ -59,6 +76,7 @@ curl -i http://localhost:8080/health/live
 npm run lint                     # ESLint, including the layer rules below
 npm run typecheck
 npm test                         # unit and web tests; npm test -- --coverage for the coverage report (80 % threshold)
+npm run test:integration         # the migrations and the PostgreSQL store on a real server; needs Docker
 ```
 
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
@@ -69,6 +87,9 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | Folder | Holds | May import |
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
+| `src/usecases` | The ports, and applying an event to a version of the read model | the domain |
+| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the clock | the domain, the ports |
+| `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
 | `src/main.ts` | Composition root: configuration, logger, web application, shutdown | everything |
@@ -81,7 +102,9 @@ Imports point inward (ADR-001): the lint fails when an inner layer imports an ou
 
 Pull requests run lint, type check, tests with coverage, chart checks and an image build. A merge to `main` builds the
 image once and pushes it to Docker Hub. The steps live in the organization's shared workflow; see
-[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). A second workflow,
+[`integration.yml`](.github/workflows/integration.yml), runs the tests against a real PostgreSQL on every pull request
+and on `main`.
 
 The image holds `dist/` and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
