@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { foldEvents } from "../../src/domain/projection.js";
+import { createCore } from "../support/core.js";
+import { ACME, GLOBEX, RAIN, SNOW, marketClosed, marketOpened, marketResolved, minute, projected, tradeExecuted } from "../support/fakes.js";
+
+const events = [
+  marketOpened(),
+  tradeExecuted(1, 450_000),
+  tradeExecuted(2, 520_000),
+  marketClosed(),
+  marketResolved({ outcome: "NO" }),
+  marketOpened({ marketId: SNOW, startingPrice: 0.7 }),
+  tradeExecuted(1, 710_000, { marketId: SNOW }),
+];
+
+/** Every point and summary of the tenant, as the queries show them. */
+async function stateOf(core: ReturnType<typeof createCore>, tenantId = ACME) {
+  const { queries } = (await core.tenant(tenantId)).direct;
+  const range = { interval: "1m", from: minute(-60), to: minute(1000), limit: 100 } as const;
+  return Promise.all([RAIN, SNOW].map(async (id) => ({ summary: await queries.findMarket(id), candles: await queries.candles(id, range) })));
+}
+
+describe("recording an event", () => {
+  it("projects events in any order, with repeats, into the same result", async () => {
+    const inOrder = createCore();
+    await inOrder.receiveAll(events);
+    const jumbled = createCore();
+    await jumbled.receiveAll([...events].reverse());
+    await jumbled.receiveAll(events);
+
+    const expected = foldEvents(events.map(projected));
+    const state = await stateOf(jumbled);
+    expect(state).toEqual(await stateOf(inOrder));
+    expect(state.map(({ summary }) => summary)).toEqual([expected.summaries.get(RAIN), expected.summaries.get(SNOW)]);
+  });
+
+  it("answers duplicate for a repeated delivery, also once the inbox forgot it", async () => {
+    const core = createCore();
+    const trade = tradeExecuted(1, 450_000);
+
+    expect(await core.receive(trade)).toBe("applied");
+    expect(await core.receive(trade)).toBe("duplicate");
+    await core.store.direct.inbox.forgetBefore(minute(100_000));
+    expect(await core.receive(trade)).toBe("duplicate");
+
+    const [rain] = await stateOf(core);
+    expect(rain?.summary?.tradeCount).toBe(1);
+  });
+
+  it("says unchanged for a second event about a trade it has", async () => {
+    const core = createCore();
+    await core.receive(tradeExecuted(1, 450_000));
+
+    expect(await core.receive(tradeExecuted(1, 450_000))).toBe("unchanged");
+  });
+
+  it("keeps what it cannot project and warns only about what it cannot read", async () => {
+    const core = createCore();
+    const other = { ...marketOpened(), type: "si.chance.markets.MarketCreated.v1" };
+    const broken = tradeExecuted(1, 450_000, { costMicro: "ten" });
+
+    expect(await core.receive(other)).toBe("not_projected");
+    expect(core.logger.messages("warn")).toEqual([]);
+    expect(await core.receive(broken)).toBe("not_projected");
+    expect(core.logger.messages("warn")).toEqual(["An event this version cannot read was kept"]);
+
+    const { eventLog, queries } = (await core.tenant(ACME)).direct;
+    expect((await eventLog.readBetween(0, 100, 10)).map(({ body }) => body)).toEqual([other, broken]);
+    expect(await queries.findMarket(RAIN)).toBeNull();
+  });
+
+  it("writes into the version being built as well as the active one", async () => {
+    const core = createCore();
+    await core.receive(marketOpened());
+    const tenant = await core.tenant(ACME);
+    const { record } = await tenant.transaction(({ versions }) => versions.startBuild(minute(0)));
+
+    await core.receive(tradeExecuted(1, 450_000));
+
+    expect(await tenant.direct.upkeep.countRows(1)).toEqual({ summaries: 1, points: 2 });
+    expect(await tenant.direct.upkeep.countRows(record.version)).toEqual({ summaries: 1, points: 1 });
+  });
+
+  it("keeps nothing of an event whose projection failed", async () => {
+    const core = createCore();
+    const trade = tradeExecuted(1, 450_000, { costMicro: Number.MAX_SAFE_INTEGER });
+    await core.receive(tradeExecuted(2, 450_000));
+
+    await expect(core.receive(trade)).rejects.toThrow("exact integers");
+
+    const { eventLog } = (await core.tenant(ACME)).direct;
+    expect(await eventLog.readBetween(0, 100, 10)).toHaveLength(1);
+    // The inbox entry went with it, so the next delivery is tried again rather than taken for a repeat.
+    await expect(core.receive(trade)).rejects.toThrow("exact integers");
+  });
+
+  it("keeps each tenant's markets to itself", async () => {
+    const core = createCore();
+    await core.receive(marketOpened());
+    await core.receive({ ...marketOpened({ marketId: SNOW }), tenantid: GLOBEX });
+
+    const [rain, snow] = await stateOf(core, GLOBEX);
+    expect(rain?.summary).toBeNull();
+    expect(snow?.summary?.marketId).toBe(SNOW);
+  });
+});

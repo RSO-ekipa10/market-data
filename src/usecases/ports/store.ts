@@ -3,7 +3,7 @@ import type { EventLog } from "./event-log.js";
 import type { MarketQueries, ProjectionWriter, VersionUpkeep } from "./read-model.js";
 import type { VersionRegistry } from "./versions.js";
 
-// Where the ports above are reached. Everything about a tenant lives in a schema of its own, so no query carries a
+// Where the ports of this folder are reached. Everything about a tenant lives in a schema of its own, so no query carries a
 // tenant id. Two stores implement this, PostgreSQL and memory, and pass the same tests.
 
 export interface TenantDirectory {

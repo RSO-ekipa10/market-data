@@ -26,9 +26,10 @@ Each tenant has a PostgreSQL schema of its own, so a query cannot reach another 
   version is active; a rebuild fills a second one beside it and then switches (ADR-058). Every read finds the active
   version within its one statement.
 
-`applyToVersion` is the only code that writes an event into the read model. The history is bucketed in SQL as
-`toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same tests. The schema `shared` holds
-the tenant registry, the inbox of processed events and the parked messages.
+`applyToVersion` is the only code that writes an event into the read model. An event is logged and projected in one
+transaction; a tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. The
+history is bucketed in SQL as `toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same
+tests. The schema `shared` holds the tenant registry, the inbox of processed events and the parked messages.
 
 The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every tenant schema. An applied file never
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
@@ -95,7 +96,7 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | Folder | Holds | May import |
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
-| `src/usecases` | The ports, and applying an event to a version of the read model | the domain |
+| `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event | the domain |
 | `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the clock | the domain, the ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
