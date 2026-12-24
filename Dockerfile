@@ -18,6 +18,7 @@ RUN npm run build
 FROM base AS runtime
 ENV NODE_ENV=production
 COPY --from=prod-deps /app/node_modules ./node_modules
+# The service, and the commands an operator runs beside it (dist/replay.js, backfill.js and parked.js).
 COPY --from=build /app/dist ./dist
 # The service runs these when it starts.
 COPY migrations ./migrations

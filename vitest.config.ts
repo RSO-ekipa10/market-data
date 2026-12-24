@@ -18,7 +18,7 @@ export default defineConfig({
       // test:integration covers the two adapters; what the consumer does with a message is in message-handlers.ts);
       // the ports hold interfaces only, so there is nothing to measure. command-store.ts only connects the commands to
       // the database.
-      exclude: ["src/main.ts", "src/replay.ts", "src/backfill.ts", "src/command-store.ts", "src/usecases/ports/**", "src/adapters/postgres/**", "src/adapters/nats/jetstream-consumer.ts"],
+      exclude: ["src/main.ts", "src/replay.ts", "src/backfill.ts", "src/parked.ts", "src/command-store.ts", "src/usecases/ports/**", "src/adapters/postgres/**", "src/adapters/nats/jetstream-consumer.ts"],
       thresholds: { statements: 80, functions: 80, lines: 80 },
     },
   },

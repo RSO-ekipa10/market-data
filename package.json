@@ -12,6 +12,7 @@
     "start": "node dist/main.js",
     "replay": "node dist/replay.js",
     "backfill": "node dist/backfill.js",
+    "parked": "node dist/parked.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

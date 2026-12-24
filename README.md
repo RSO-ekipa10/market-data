@@ -59,8 +59,8 @@ does not exist yet is waited for. The inbox of processed event ids is purged aft
 publishers keep their messages.
 
 A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
-resolve and delete the old rows of `shared.parked_events` then: a new message with the number of an old row cannot be
-parked and keeps coming back.
+resolve and delete the old rows of `shared.parked_events` then (`npm run parked` lists them): a new message with the
+number of an old row cannot be parked and keeps coming back.
 
 ## The read model
 
@@ -104,11 +104,14 @@ failed.
 ```bash
 npm run replay   -- [--tenant <tenantId>] [--batch-size <1-1000>] [--keep-old] [--allow-unreadable] [--status]
 npm run backfill -- --file <events.ndjson> [--dry-run]
+npm run parked   -- [--consumer <tenants|markets|trading>] [--retry]
 ```
 
 - `replay` covers every registered tenant, or the one named. `--keep-old` keeps the rows of the old version.
   `--status` only prints the versions and their row counts. It exits with `2` when nothing failed but a tenant is held.
 - `backfill` loads events from a file, see "State older than the streams".
+- `parked` lists the parked messages, oldest first. With `--retry`, for after their cause is fixed, each goes through its
+  consumer's handler again and is removed when that succeeds; it exits with `1` when some had to stay.
 
 In a cluster a command runs inside the service's Pod, as a second Node process that shares the container's memory limit,
 so cap its heap:
@@ -116,6 +119,7 @@ so cap its heap:
 ```bash
 kubectl exec deploy/market-data -- node --max-old-space-size=96 dist/replay.js
 kubectl exec deploy/market-data -- node dist/replay.js --status
+kubectl exec deploy/market-data -- node --max-old-space-size=96 dist/parked.js
 ```
 
 ## State older than the streams
@@ -251,7 +255,7 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | `contracts` | The HTTP API (OpenAPI), the consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details | the domain, the use cases |
 | `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
-| `src/replay.ts`, `src/replay-run.ts`, `src/backfill.ts`, `src/backfill-run.ts`, `src/command-line.ts`, `src/command-store.ts` | The commands: entries, loops (tested without a database), arguments and exit codes, the database connection | everything |
+| `src/replay.ts`, `src/replay-run.ts`, `src/backfill.ts`, `src/backfill-run.ts`, `src/parked.ts`, `src/parked-run.ts`, `src/command-line.ts`, `src/command-store.ts` | The commands: entries, loops (tested without a database), arguments and exit codes, the database connection | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
 | `helm` | Chart with dev and prod values, the runtime ConfigMap and a `helm test` smoke test | |
 
