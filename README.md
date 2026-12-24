@@ -37,7 +37,8 @@ for longer.
 ## Configuration
 
 Settings come from environment variables. The service refuses to start with a message that names every invalid
-setting, and never prints a value. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
+setting, and never prints a value. `DATABASE_URL` holds a password, so in a cluster it comes from the Secret
+`market-data-env`, never from the chart's `env`. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -45,6 +46,11 @@ setting, and never prints a value. The source of truth is [`src/config.ts`](src/
 | `PORT` | `8080` | The HTTP port: the API and the health probes (1 to 65535) |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
+| `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
+| `DATABASE_POOL_MAX` | `5` | Most connections to the database, 1 to 50 |
+
+At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
+answers `503` while the database does not respond.
 
 ## Shutdown
 
@@ -69,6 +75,8 @@ npm run build
 APP_ENV=local npm start
 curl -i http://localhost:8080/health/live
 ```
+
+Without `DATABASE_URL` the data stays in memory, and a tenant is registered when it is first asked for.
 
 ## Tests
 
@@ -106,10 +114,18 @@ image once and pushes it to Docker Hub. The steps live in the organization's sha
 [`integration.yml`](.github/workflows/integration.yml), runs the tests against a real PostgreSQL on every pull request
 and on `main`.
 
-The image holds `dist/` and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
+The image holds `dist/`, the migrations and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
 
 The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the environment ConfigMap and a
 `helm test` smoke test that asks the readiness endpoint through the Service. The pipeline passes `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
+
+The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline creates it from the repository secret
+`MARKET_DATA_ENV`.
+
+## Follow-ups
+
+- **Infrastructure.** The database and the login role `market_data`, which owns it, and the secret `MARKET_DATA_ENV`.
+- **Delivery.** The pipeline does not deploy yet (`deploy: false`); the secret has to exist before the first deploy.

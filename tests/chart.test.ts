@@ -22,3 +22,16 @@ describe("chart image reference", () => {
     expect(refused.map((digest) => allowed.test(digest))).toEqual([false, false, false, false]);
   });
 });
+
+describe("chart secrets", () => {
+  it("takes them from the Secret that existingSecret names", () => {
+    expect(fileText("helm/templates/_helpers.tpl")).toContain("- secretRef: {name: {{ .Values.existingSecret }}, optional: true}");
+    expect(fileText("helm/values.yaml")).toMatch(/^existingSecret: market-data-env$/m);
+  });
+
+  it("refuses the database's connection string, which holds a password, in env", () => {
+    type Schema = { properties: { env: { propertyNames: { not: { enum: string[] } } } } };
+    const { env } = (JSON.parse(fileText("helm/values.schema.json")) as Schema).properties;
+    expect(env.propertyNames.not.enum).toContain("DATABASE_URL");
+  });
+});
