@@ -17,6 +17,10 @@ which markets sends as a decimal with two places, is converted exactly.
 An event that PostgreSQL could not store (a NUL character or half a surrogate pair anywhere in it, or nesting beyond 32
 levels) is not kept for its tenant. A time whose year in UTC is outside 0000 to 9999 makes an event unreadable.
 
+A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
+resolve and delete the old rows of `shared.parked_events` then: a new message with the number of an old row cannot be
+parked and keeps coming back.
+
 ## The read model
 
 Each tenant has a PostgreSQL schema of its own, so a query cannot reach another tenant's rows. In it:
@@ -85,7 +89,7 @@ Without `DATABASE_URL` the data stays in memory, and a tenant is registered when
 npm run lint                     # ESLint, including the layer rules below
 npm run typecheck
 npm test                         # unit and web tests; npm test -- --coverage for the coverage report (80 % threshold)
-npm run test:integration         # the migrations and the PostgreSQL store on a real server; needs Docker
+npm run test:integration         # the PostgreSQL store and the JetStream consumer on real servers; needs Docker
 ```
 
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
@@ -97,7 +101,7 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
 | `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, the market, list and history reads | the domain |
-| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the clock | the domain, the ports |
+| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the inbox purge, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |

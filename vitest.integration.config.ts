@@ -1,6 +1,6 @@
 import { defineConfig } from "vitest/config";
 
-// Against a real PostgreSQL that Testcontainers starts, so a Docker daemon has to be running. One file at a time.
+// Against a real PostgreSQL and a real NATS server that Testcontainers starts, so a Docker daemon has to be running. One file at a time.
 export default defineConfig({
   test: {
     include: ["tests/integration/**/*.test.ts"],
