@@ -115,6 +115,18 @@ answers `503` while the database does not respond.
 goes back to the value the service started with; an empty or invalid one keeps the value in force, so a typo never
 undoes a pause, and is logged.
 
+### Changing a runtime key in the cluster
+
+Normally with a release, previewed first with the same command and `--dry-run=server`:
+
+```bash
+helm upgrade market-data ./helm -n prod --reuse-values --set-string runtime.<KEY>=<value>
+```
+
+Editing the ConfigMap `market-data-runtime` by hand is for incidents only, for example `HISTORY_ENABLED=false` at once.
+Either way the next deploy from the pipeline renders the values in Git again, so a lasting change goes into
+`helm/values-prod.yaml` through a pull request.
+
 ## Shutdown
 
 On SIGTERM (Kubernetes) or SIGINT the service shuts down in two parts, so that a rolling deploy does not fail requests
@@ -198,8 +210,8 @@ and on `main`.
 The image holds `dist/`, the migrations and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
 
-The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the environment ConfigMap and a
-`helm test` smoke test that asks the readiness endpoint through the Service, and the ConfigMap with the runtime file. The pipeline passes `image.digest`, so a
+The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the ConfigMaps with the environment and
+the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. The pipeline passes `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
 
