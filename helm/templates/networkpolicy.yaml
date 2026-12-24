@@ -1,6 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $policy := .Values.networkPolicy }}
-# In: on the HTTP port the API gateway and the smoke test Pod of this release; no other service calls this one.
+# In: on the HTTP port the API gateway and the smoke test Pod of this release; no other service calls this one. On the
+# metrics port the namespace of Prometheus.
 # Out: PostgreSQL, NATS, the identity provider (its signing keys) and DNS. A command run with "kubectl exec" is inside
 # the service's Pod, so the same rules hold for it.
 # The smoke test Pod has the same selector labels but must reach the Service, so the policy does not select it.
@@ -32,6 +33,13 @@ spec:
               app.kubernetes.io/component: smoke-test
       ports:
         - {port: http, protocol: TCP}
+    # Any Pod of that namespace: the scraper's labels differ from one Prometheus chart to the next.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ quote $policy.metrics.namespace }}
+      ports:
+        - {port: metrics, protocol: TCP}
   egress:
     {{- range list $policy.egress.postgres $policy.egress.nats $policy.egress.keycloak }}
     - to:

@@ -105,6 +105,8 @@ export function frameworkErrorHandler(error: FastifyError, request: Request, rep
   else if (status >= 400 && status < 500) input = { status, code: "bad_request", detail: "The request URL is invalid" };
   else input = { status: 500, code: "internal_error", detail: "The service failed to handle the request" };
   sendProblem(reply, toProblem(request, input));
+  // No hook runs for this answer either, so the metrics are told here.
+  request.server.recordFrameworkError?.(request, reply);
 }
 
 /** What an error means to a caller: the single mapping from an error to a status and a stable code. */

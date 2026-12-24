@@ -135,6 +135,11 @@ export function authenticate(options: AuthOptions): RequestHook {
   };
 }
 
+/** The tenant of the verified token, for the request metrics; null when there is none. */
+export function tenantOfRequest({ caller }: FastifyRequest): string | null {
+  return caller?.tenantId?.toLowerCase() ?? null;
+}
+
 /** The tenant whose data the caller may read: that of the token, never one the request names. */
 export function readingTenant({ caller }: FastifyRequest): string {
   if (caller === null) throw unauthorized("A bearer token is required", "Bearer");

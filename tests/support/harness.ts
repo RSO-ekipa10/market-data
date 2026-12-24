@@ -1,12 +1,14 @@
 import type { OutgoingHttpHeaders } from "node:http";
 import { Writable } from "node:stream";
 import { DEFAULT_GRAPHQL_LIMITS } from "../../src/config.js";
+import { createMetrics } from "../../src/adapters/metrics/metrics.js";
 import { createLogger } from "../../src/logger.js";
 import { GetHistory } from "../../src/usecases/get-history.js";
 import { GetMarket } from "../../src/usecases/get-market.js";
 import { ListMarkets } from "../../src/usecases/list-markets.js";
 import type { GraphqlSettings, HistoryRules } from "../../src/usecases/ports/runtime.js";
 import { buildApp } from "../../src/web/app.js";
+import { tenantOfRequest } from "../../src/web/auth.js";
 import type { AuthOptions } from "../../src/web/auth.js";
 import { createCore } from "./core.js";
 import { tenantCreated } from "./fakes.js";
@@ -30,9 +32,11 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
     },
   });
 
+  const metrics = createMetrics({ tenantOf: tenantOfRequest });
   const state: { draining: boolean; pingError: Error | null } = { draining: false, pingError: null };
   const app = buildApp({
     logger: createLogger("info", logSink),
+    metrics,
     health: {
       ping: () => (state.pingError ? Promise.reject(state.pingError) : Promise.resolve()),
       isDraining: () => state.draining,
@@ -50,6 +54,7 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
 
   return {
     app,
+    registry: metrics.registry,
     logLines,
     core,
     identity,

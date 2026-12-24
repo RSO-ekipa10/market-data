@@ -200,6 +200,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 |---|---|---|
 | `APP_ENV` | `production` | Lowercase letters, digits and dashes. `local` is a run on a developer machine (no drain delay on shutdown); a deployment never uses it |
 | `PORT` | `8080` | The HTTP port: the API and the health probes (1 to 65535) |
+| `METRICS_PORT` | `9464` | Port of the listener that serves `GET /metrics`, 1 to 65535, never the same as `PORT` (see "Metrics") |
 | `LOG_LEVEL` | `info` | **runtime.** `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
 | `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
@@ -242,6 +243,34 @@ Editing the ConfigMap `market-data-runtime` by hand is for incidents only, for e
 Either way the next deploy from the pipeline renders the values in Git again, so a lasting change goes into
 `helm/values-prod.yaml` through a pull request.
 
+## Metrics
+
+`GET /metrics` answers in the Prometheus text format on `METRICS_PORT` (9464), a listener of its own that answers 404 to
+every other path. The API port never serves it, so the gateway has nothing to route there.
+[`src/adapters/metrics/metrics.ts`](src/adapters/metrics/metrics.ts) is the same module in every Node service of the
+platform (prom-client 15).
+
+| Series | Type | Labels |
+|---|---|---|
+| `http_requests_total` | counter | `method`, `route`, `status_code`, `tenant` |
+| `http_request_duration_seconds` | histogram, prom-client's default buckets | `method`, `route`, `status_code` |
+| `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` |
+| `db_pool_waiting_clients` | gauge | none |
+| `process_*`, `nodejs_*` | prom-client's default process metrics | |
+
+- `route` is the route's template (`/v1/market-data/markets/:marketId`), or `unmatched` when no route matched, so an id or
+  a raw URL never becomes a label value. A URL that Fastify cannot route (400 for a broken percent-encoding, 414 for a
+  parameter over 512 characters) is answered before any hook and counts as `unmatched` too.
+- `tenant` is the organization of the token the service verified, or `none`: no token, a rejected one or one without an
+  organization. It is never read from a header or the body.
+- The duration histogram has no `tenant` label. A histogram is 14 series for each combination of labels, and anybody can
+  create a tenant.
+- The two pool series are read at every scrape and exist only with a database.
+
+In the chart the port is `metrics.port`: it becomes `METRICS_PORT`, the container port `metrics` and the Pod annotations
+`prometheus.io/scrape`, `prometheus.io/port` and `prometheus.io/path`. The Service does not expose it, and rendering
+fails when it equals `service.port`.
+
 ## Shutdown
 
 On SIGTERM (Kubernetes) or SIGINT the service shuts down in two parts, so that a rolling deploy does not fail requests
@@ -249,7 +278,7 @@ that were already on their way:
 
 1. **Drain.** `GET /health/ready` answers `503` from this moment. The service keeps serving requests for
    `SHUTDOWN_DELAY_MS` (default 5 seconds), the time the load balancer needs to take the Pod out of rotation.
-2. **Close.** The HTTP server stops accepting requests and finishes the ones in flight, the consumers finish the message
+2. **Close.** The HTTP server stops accepting requests and finishes the ones in flight, the metrics listener closes, the consumers finish the message
    in hand, then the process exits with `0`. If closing takes more than 10 seconds after the delay, it exits with `1`.
 
 The delay is limited to 15 seconds, so delay plus close always ends inside the 30 seconds Kubernetes allows before it
@@ -313,7 +342,7 @@ The prod values render the NetworkPolicy too.
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
 | `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, rebuilding the read model, the market, list and history reads | the domain |
-| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the runtime-file watcher, the inbox purge, the clock | the domain, the use cases and their ports |
+| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the runtime-file watcher, the inbox purge, the metrics, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The HTTP API (OpenAPI), the GraphQL schema, the consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details; in `graphql`, the GraphQL endpoint with its resolvers, errors and limits | the domain, the use cases |
@@ -338,9 +367,10 @@ and on `main`.
 The image holds `dist/`, the migrations, `contracts/graphql` (the schema is read at start) and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
 
-The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the ConfigMaps with the environment and
+The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080 (the Pod has the port `metrics` too), the ConfigMaps with the environment and
 the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. With `networkPolicy.enabled`, as in production, it also creates a
-NetworkPolicy: the port then admits only the API gateway and that smoke test, and the Pods reach only PostgreSQL, NATS,
+NetworkPolicy: the port then admits only the API gateway and that smoke test, and the metrics port admits only the
+namespace `networkPolicy.metrics.namespace` (`monitoring`), and the Pods reach only PostgreSQL, NATS,
 the identity provider and DNS. The pipeline passes `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.

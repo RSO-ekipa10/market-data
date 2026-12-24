@@ -1,3 +1,6 @@
+{{- if eq (int .Values.metrics.port) (int .Values.service.port) }}
+{{- fail "metrics.port must differ from service.port" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -6,6 +9,7 @@ metadata:
     {{- include "market-data.labels" . | nindent 4 }}
 data:
   PORT: {{ quote .Values.service.port }}
+  METRICS_PORT: {{ quote .Values.metrics.port }}
   RUNTIME_CONFIG_FILE: {{ include "market-data.runtimeDir" . }}/runtime.env
   {{- range $name, $setting := .Values.env }}
   {{ $name }}: {{ quote $setting }}

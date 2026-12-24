@@ -15,6 +15,8 @@ export interface WebDeps {
   auth: AuthOptions;
   useCases: ReadUseCases;
   graphql: GraphqlSettings;
+  /** Records the request metrics; without it none are recorded. */
+  metrics?: { attach(app: FastifyInstance): void };
   /** Adds POST /local/events; only a local run without a broker passes it. */
   local?: LocalEventUseCases;
 }
@@ -23,8 +25,9 @@ export interface WebDeps {
 const MAX_BODY_BYTES = 16_384;
 
 /** Assembles the application without starting it; tests drive it through app.inject. */
-export function buildApp({ logger, health, auth, useCases, graphql, local }: WebDeps): FastifyInstance {
+export function buildApp({ logger, health, auth, useCases, graphql, metrics, local }: WebDeps): FastifyInstance {
   const app = createBaseApp({ bodyLimit: MAX_BODY_BYTES, logger });
+  metrics?.attach(app);
   registerHealthRoutes(app, health);
   const authenticateUser = authenticate(auth);
   registerMarketRoutes(app, useCases, authenticateUser);

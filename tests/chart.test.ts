@@ -63,3 +63,30 @@ describe("chart memory limit", () => {
     expect(["128Mi", "256Mi", "383Mi", "384M"].map((memory) => allowed.test(memory))).toEqual([false, false, false, false]);
   });
 });
+
+describe("chart metrics port", () => {
+  it("is 9464, named on the Pod, announced to Prometheus and left out of the Service", () => {
+    expect(fileText("helm/values.yaml")).toMatch(/^metrics:\r?\n {2}port: 9464$/m);
+    const helpers = fileText("helm/templates/_helpers.tpl");
+    expect(helpers).toContain("- {name: metrics, containerPort: {{ .Values.metrics.port }}, protocol: TCP}");
+    expect(helpers).toMatch(/prometheus\.io\/scrape: "true"\s+prometheus\.io\/port: \{\{ quote \.Values\.metrics\.port \}\}\s+prometheus\.io\/path: \/metrics/);
+    expect(fileText("helm/templates/service.yaml")).not.toContain("metrics");
+  });
+
+  it("cannot be the API port or be set a second time", () => {
+    const configmap = fileText("helm/templates/configmap.yaml");
+    expect(configmap).toContain("if eq (int .Values.metrics.port) (int .Values.service.port)");
+    expect(configmap).toContain("METRICS_PORT: {{ quote .Values.metrics.port }}");
+    type Schema = { properties: { env: { propertyNames: { not: { enum: string[] } } }; podAnnotations: { propertyNames: { not: { pattern: string } } } } };
+    const { env, podAnnotations } = (JSON.parse(fileText("helm/values.schema.json")) as Schema).properties;
+    expect(env.propertyNames.not.enum).toContain("METRICS_PORT");
+    expect(new RegExp(podAnnotations.propertyNames.not.pattern).test("prometheus.io/port")).toBe(true);
+  });
+
+  it("is open to the namespace monitoring", () => {
+    expect(fileText("helm/values.yaml")).toMatch(/^ {2}metrics:\r?\n {4}namespace: monitoring$/m);
+    expect(fileText("helm/templates/networkpolicy.yaml")).toMatch(
+      /kubernetes\.io\/metadata\.name: \{\{ quote \$policy\.metrics\.namespace \}\}\s+ports:\s+- \{port: metrics, protocol: TCP\}/,
+    );
+  });
+});

@@ -2,6 +2,7 @@ import { createRemoteJWKSet } from "jose";
 import type pg from "pg";
 import { InboxPurge } from "./adapters/maintenance.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
+import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js";
 import { JetStreamConsumer, MARKETS_CONSUMER, TENANTS_CONSUMER, TRADING_CONSUMER } from "./adapters/nats/jetstream-consumer.js";
 import type { JetStreamConsumerOptions } from "./adapters/nats/jetstream-consumer.js";
 import { handleMarketMessage, handleTenantMessage } from "./adapters/nats/message-handlers.js";
@@ -21,6 +22,7 @@ import { ListMarkets } from "./usecases/list-markets.js";
 import { ProvisionTenant } from "./usecases/provision-tenant.js";
 import { RecordEvent } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
+import { tenantOfRequest } from "./web/auth.js";
 
 // Composition root: the only place that wires configuration, logger, store, consumers and web application together.
 
@@ -113,9 +115,12 @@ async function start(): Promise<void> {
   const local = config.isLocal && config.natsUrl === null ? { provisionTenant: new ProvisionTenant(deps), recordEvent: new RecordEvent(deps) } : undefined;
   if (local) logger.warn({}, "POST /local/events takes events in place of the broker (APP_ENV=local)");
 
+  const metrics = createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined });
+
   const { jwksUrl, issuer, audience, rolesClaim, tenantClaim } = config.auth;
   const app = buildApp({
     logger,
+    metrics,
     health: { ping: () => store.ping(), isDraining: () => draining },
     auth: { issuer, audience, rolesClaim, tenantClaim, getKey: createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) },
     local,
@@ -126,6 +131,8 @@ async function start(): Promise<void> {
       getHistory: new GetHistory({ store, clock: systemClock, rules: () => runtime.settings.history }),
     },
   });
+  const metricsServer = await startMetricsServer(metrics.registry, { port: config.metricsPort });
+  logger.info({ port: metricsServer.port }, "Serving GET /metrics");
   await app.listen({ host: "0.0.0.0", port: config.port });
   logger.info({ port: config.port }, "Listening");
 
@@ -140,7 +147,11 @@ async function start(): Promise<void> {
       drain: () => {
         draining = true;
       },
-      closeServer: () => app.close(),
+      // The metrics go after the API, so that the requests being finished can still be scraped.
+      closeServer: async () => {
+        await app.close();
+        await metricsServer.close();
+      },
       stopConsumers: async () => {
         await Promise.all(consumers.map((consumer) => consumer.stop()));
       },

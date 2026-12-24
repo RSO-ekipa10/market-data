@@ -3,7 +3,7 @@
   "title": "Values of the market-data chart",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "replicaCount", "service", "existingSecret", "env", "runtime", "resources", "probes", "networkPolicy", "smokeTest"],
+  "required": ["image", "replicaCount", "service", "metrics", "existingSecret", "env", "runtime", "resources", "probes", "networkPolicy", "smokeTest"],
   "definitions": {
     "labels": {
       "type": "object",
@@ -98,23 +98,34 @@
         }
       }
     },
+    "metrics": {
+      "type": "object",
+      "description": "The port of GET /metrics; the templates refuse the value of service.port.",
+      "additionalProperties": false,
+      "required": ["port"],
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
     "existingSecret": {
       "type": "string",
       "minLength": 1
     },
     "podAnnotations": {
       "type": "object",
+      "description": "Extra Pod annotations. The prometheus.io/* ones come from metrics.port; a second copy here would be a duplicate key.",
+      "propertyNames": { "not": { "pattern": "^prometheus\\.io/" } },
       "additionalProperties": {
         "type": "string"
       }
     },
     "env": {
       "type": "object",
-      "description": "Non-secret startup settings, all values strings. PORT and RUNTIME_CONFIG_FILE are rendered by the chart, the runtime keys come from runtime, DATABASE_URL belongs in the Secret. APP_ENV=local is for a developer machine and must not be used in a cluster.",
+      "description": "Non-secret startup settings, all values strings. PORT, METRICS_PORT and RUNTIME_CONFIG_FILE are rendered by the chart, the runtime keys come from runtime, DATABASE_URL belongs in the Secret. APP_ENV=local is for a developer machine and must not be used in a cluster.",
       "propertyNames": {
         "pattern": "^[A-Z][A-Z0-9_]*$",
         "not": {
-          "enum": ["PORT", "DATABASE_URL", "RUNTIME_CONFIG_FILE", "LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"]
+          "enum": ["PORT", "METRICS_PORT", "DATABASE_URL", "RUNTIME_CONFIG_FILE", "LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"]
         }
       },
       "required": ["NATS_URL", "AUTH_JWKS_URL", "AUTH_ISSUER", "AUTH_AUDIENCE"],
@@ -226,11 +237,17 @@
     "networkPolicy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "gatewayNamespaceLabels", "gatewayPodLabels", "egress"],
+      "required": ["enabled", "gatewayNamespaceLabels", "gatewayPodLabels", "egress", "metrics"],
       "properties": {
         "enabled": { "type": "boolean" },
         "gatewayNamespaceLabels": { "$ref": "#/definitions/labels" },
         "gatewayPodLabels": { "$ref": "#/definitions/labels" },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["namespace"],
+          "properties": { "namespace": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" } }
+        },
         "egress": {
           "type": "object",
           "additionalProperties": false,

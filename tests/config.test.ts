@@ -26,6 +26,13 @@ describe("loadConfig", () => {
     expect(config.history).toEqual({ maxBuckets: 1000, enabled: true });
   });
 
+  it("serves metrics on a port that is not the API's", () => {
+    expect(loadConfig(PRODUCTION).metricsPort).toBe(9464);
+    expect(loadConfig({ ...PRODUCTION, METRICS_PORT: "9100" }).metricsPort).toBe(9100);
+    expect(problemsOf({ ...PRODUCTION, PORT: "9464" })).toEqual(["METRICS_PORT must differ from PORT"]);
+    expect(problemsOf({ ...PRODUCTION, METRICS_PORT: "0" })).toEqual(["METRICS_PORT must be an integer from 1 to 65535"]);
+  });
+
   it("defaults to production with a drain delay of five seconds", () => {
     expect(loadConfig(PRODUCTION)).toMatchObject({ appEnv: "production", isLocal: false, port: 8080, shutdownDelayMs: 5000 });
   });
