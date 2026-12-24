@@ -82,13 +82,13 @@ for longer.
 
 Settings come from environment variables. The service refuses to start with a message that names every invalid
 setting, and never prints a value. `DATABASE_URL` holds a password, so in a cluster it comes from the Secret
-`market-data-env`, never from the chart's `env`. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
+`market-data-env`, never from the chart's `env`. The settings marked **runtime** can also change while the service runs. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `APP_ENV` | `production` | Lowercase letters, digits and dashes. `local` is a run on a developer machine (no drain delay on shutdown); a deployment never uses it |
 | `PORT` | `8080` | The HTTP port: the API and the health probes (1 to 65535) |
-| `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| `LOG_LEVEL` | `info` | **runtime.** `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
 | `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
 | `DATABASE_POOL_MAX` | `5` | Most connections to the database, 1 to 50 |
@@ -99,11 +99,33 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `AUTH_AUDIENCE` | required (local: `chance`) | The `aud` a token must have |
 | `AUTH_ROLES_CLAIM` | `realm_access.roles` | Path to the realm roles inside a token |
 | `AUTH_TENANT_CLAIM` | `organization` | Path to the organization claim |
-| `HISTORY_MAX_POINTS` | `1000` | The most buckets one history request may span, 10 to 10000 |
-| `HISTORY_ENABLED` | `true` | `false` pauses the price history |
+| `HISTORY_MAX_POINTS` | `1000` | **runtime.** The most buckets one history request may span, 10 to 10000 |
+| `HISTORY_ENABLED` | `true` | **runtime.** `false` pauses the price history |
+| `RUNTIME_CONFIG_FILE` | none | The file with the runtime keys; the chart sets it |
+| `RUNTIME_CONFIG_POLL_MS` | `10000` | How often it is read again, 1000 to 3600000 |
 
 At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
 answers `503` while the database does not respond.
+
+## Runtime configuration
+
+`LOG_LEVEL`, `HISTORY_MAX_POINTS` and `HISTORY_ENABLED` change without a restart (ADR-037). The chart renders the block
+`runtime` of its values into the ConfigMap `market-data-runtime`, mounts it as a directory and the service reads
+`runtime.env` again every `RUNTIME_CONFIG_POLL_MS`. A variable set in the environment wins over the file. A deleted line
+goes back to the value the service started with; an empty or invalid one keeps the value in force, so a typo never
+undoes a pause, and is logged.
+
+### Changing a runtime key in the cluster
+
+Normally with a release, previewed first with the same command and `--dry-run=server`:
+
+```bash
+helm upgrade market-data ./helm -n prod --reuse-values --set-string runtime.<KEY>=<value>
+```
+
+Editing the ConfigMap `market-data-runtime` by hand is for incidents only, for example `HISTORY_ENABLED=false` at once.
+Either way the next deploy from the pipeline renders the values in Git again, so a lasting change goes into
+`helm/values-prod.yaml` through a pull request.
 
 ## Shutdown
 
@@ -167,13 +189,13 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
 | `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, the market, list and history reads | the domain |
-| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the inbox purge, the clock | the domain, the use cases and their ports |
+| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the runtime-file watcher, the inbox purge, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The HTTP API (OpenAPI), the consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details | the domain, the use cases |
 | `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
-| `helm` | Chart with dev and prod values and a `helm test` smoke test | |
+| `helm` | Chart with dev and prod values, the runtime ConfigMap and a `helm test` smoke test | |
 
 Imports point inward (ADR-001): the lint fails when an inner layer imports an outer one.
 
@@ -188,8 +210,8 @@ and on `main`.
 The image holds `dist/`, the migrations and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
 
-The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the environment ConfigMap and a
-`helm test` smoke test that asks the readiness endpoint through the Service. The pipeline passes `image.digest`, so a
+The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the ConfigMaps with the environment and
+the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. The pipeline passes `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
 

@@ -1,0 +1,13 @@
+{{- /* Not part of checksum/config: the service reads the file again, so a change must not restart the Pods (ADR-037). */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "market-data.runtimeName" . }}
+  labels:
+    {{- include "market-data.labels" . | nindent 4 }}
+data:
+  runtime.env: |
+    # Read by the running service; a missing key keeps the default.
+    {{- range $name, $setting := .Values.runtime }}
+    {{ $name }}={{ $setting }}
+    {{- end }}

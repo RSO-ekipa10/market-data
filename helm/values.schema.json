@@ -3,7 +3,7 @@
   "title": "Values of the market-data chart",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "replicaCount", "service", "existingSecret", "env", "resources", "probes", "smokeTest"],
+  "required": ["image", "replicaCount", "service", "existingSecret", "env", "runtime", "resources", "probes", "smokeTest"],
   "definitions": {
     "memory": {
       "type": "object",
@@ -96,11 +96,11 @@
     },
     "env": {
       "type": "object",
-      "description": "Non-secret startup settings, all values strings. PORT is rendered from service.port; DATABASE_URL belongs in the Secret. APP_ENV=local is for a developer machine and must not be used in a cluster.",
+      "description": "Non-secret startup settings, all values strings. PORT and RUNTIME_CONFIG_FILE are rendered by the chart, the runtime keys come from runtime, DATABASE_URL belongs in the Secret. APP_ENV=local is for a developer machine and must not be used in a cluster.",
       "propertyNames": {
         "pattern": "^[A-Z][A-Z0-9_]*$",
         "not": {
-          "enum": ["PORT", "DATABASE_URL"]
+          "enum": ["PORT", "DATABASE_URL", "RUNTIME_CONFIG_FILE", "LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"]
         }
       },
       "required": ["NATS_URL", "AUTH_JWKS_URL", "AUTH_ISSUER", "AUTH_AUDIENCE"],
@@ -114,6 +114,11 @@
           "type": "string",
           "pattern": "^https?://",
           "description": "An http:// or https:// URL, what src/config.ts accepts."
+        },
+        "RUNTIME_CONFIG_POLL_MS": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]{3,5}|[12][0-9]{6}|3[0-5][0-9]{5}|3600000)$",
+          "description": "1000 to 3600000, the range src/config.ts accepts."
         },
         "APP_ENV": {
           "type": "string",
@@ -135,6 +140,25 @@
       },
       "additionalProperties": {
         "type": "string"
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "The keys the service applies while it runs, all values strings.",
+      "additionalProperties": false,
+      "properties": {
+        "LOG_LEVEL": {
+          "type": "string",
+          "enum": ["fatal", "error", "warn", "info", "debug", "trace", "silent"]
+        },
+        "HISTORY_MAX_POINTS": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]{1,3}|10000)$"
+        },
+        "HISTORY_ENABLED": {
+          "type": "string",
+          "enum": ["true", "false"]
+        }
       }
     },
     "resources": {

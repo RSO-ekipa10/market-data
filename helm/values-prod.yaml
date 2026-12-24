@@ -6,3 +6,9 @@ env:
   APP_ENV: production
   # The issuer of the deployed identity provider, as its tokens name it. Empty, the Pod does not start.
   AUTH_ISSUER: ""
+
+# The place for a lasting change of a runtime key (README, "Runtime configuration").
+runtime:
+  LOG_LEVEL: info
+  HISTORY_MAX_POINTS: "1000"
+  HISTORY_ENABLED: "true"

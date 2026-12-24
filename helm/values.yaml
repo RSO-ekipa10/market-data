@@ -6,7 +6,8 @@
 existingSecret: market-data-env
 
 # Non-secret startup settings, all strings, rendered into a ConfigMap. The environment is read at start, so a change
-# rolls the Pods. PORT comes from service.port and the schema refuses it here.
+# rolls the Pods. PORT comes from service.port, RUNTIME_CONFIG_FILE from the mounted volume and the runtime keys from the
+# "runtime" block below; the schema refuses all of them here, so that no setting has two sources.
 env:
   # After SIGTERM readiness answers 503 and the Pod keeps serving for this long before it closes. Together with the
   # 10 seconds a close may take, it has to fit into the Deployment's terminationGracePeriodSeconds (30).
@@ -20,8 +21,20 @@ env:
   AUTH_AUDIENCE: chance
   AUTH_ROLES_CLAIM: realm_access.roles
   AUTH_TENANT_CLAIM: organization
+  # How often the runtime file is read again, in milliseconds.
+  RUNTIME_CONFIG_POLL_MS: "10000"
   # Connections of one Pod to PostgreSQL.
   DATABASE_POOL_MAX: "5"
+
+# Applied by the running service, without a restart (ADR-037). They become the ConfigMap <release>-runtime, which the
+# Pods mount as a directory. A change reaches the Pods within about a minute, which the kubelet takes to update the file,
+# and one poll. A key left out keeps the service's default.
+runtime:
+  LOG_LEVEL: info
+  # The most buckets one history request may span, 10 to 10000.
+  HISTORY_MAX_POINTS: "1000"
+  # "false" pauses the price history (503 history_paused); the list and the markets go on.
+  HISTORY_ENABLED: "true"
 
 # The API and the health probes share one port and one Service. The gateway forwards /v1/market-data to it.
 service:

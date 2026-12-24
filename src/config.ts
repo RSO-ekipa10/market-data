@@ -2,6 +2,9 @@ import type { HistoryRules } from "./usecases/ports/runtime.js";
 
 // Startup configuration from environment variables. Every invalid setting is collected and reported together; the
 // message names the variable, never its value.
+//
+// The keys in RUNTIME_KEYS can also change while the service runs (ADR-037): defaults, then the watched runtime file,
+// then the environment, which wins. A bad value in the file stops nothing: the one in force stays.
 
 const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"] as const;
 const APP_ENV_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -9,8 +12,19 @@ const APP_ENV_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 /** Longest accepted drain delay: plus the 10 s a close may take, a shutdown still ends within the chart's 30 s grace period. */
 export const MAX_SHUTDOWN_DELAY_MS = 15_000;
 
+/** What the runtime file may set. */
+export const RUNTIME_KEYS = ["LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"] as const;
+type RuntimeKey = (typeof RUNTIME_KEYS)[number];
+
+export interface RuntimeSettings {
+  logLevel: string;
+  history: HistoryRules;
+}
+
+const DEFAULTS: RuntimeSettings = { logLevel: "info", history: { maxBuckets: 1000, enabled: true } };
+
 /** The bounds of HISTORY_MAX_POINTS. */
-export const HISTORY_POINTS = { min: 10, max: 10_000, fallback: 1000 };
+const HISTORY_POINTS = { min: 10, max: 10_000 };
 
 /** What a local run checks tokens against when nothing else is set: a Keycloak of the identity repository. */
 export const LOCAL_AUTH = {
@@ -43,6 +57,9 @@ export interface Config {
   databasePoolMax: number;
   /** The broker the events are consumed from. Null only when isLocal: nothing is then consumed. */
   natsUrl: string | null;
+  /** The mounted file with the runtime keys, or null when there is none to watch. */
+  runtimeConfigFile: string | null;
+  runtimeConfigPollMs: number;
   auth: AuthSettings;
   history: HistoryRules;
 }
@@ -121,6 +138,17 @@ function readAuth(reader: EnvReader, isLocal: boolean): AuthSettings {
   };
 }
 
+/** The runtime keys of an environment; one that is unset, or bad, has the value of `fallback`. */
+function readRuntime(reader: EnvReader, fallback: RuntimeSettings): RuntimeSettings {
+  return {
+    logLevel: reader.oneOf("LOG_LEVEL", LOG_LEVELS, fallback.logLevel),
+    history: {
+      maxBuckets: reader.int("HISTORY_MAX_POINTS", fallback.history.maxBuckets, HISTORY_POINTS),
+      enabled: reader.boolean("HISTORY_ENABLED", fallback.history.enabled),
+    },
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const reader = new EnvReader(env);
 
@@ -129,7 +157,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const isLocal = appEnv === "local";
 
   const port = reader.int("PORT", 8080, { min: 1, max: 65535 });
-  const logLevel = reader.oneOf("LOG_LEVEL", LOG_LEVELS, "info");
+  const { logLevel, history } = readRuntime(reader, DEFAULTS);
   // Nothing routes traffic to a local run, so there is nobody to wait for.
   const shutdownDelayMs = reader.int("SHUTDOWN_DELAY_MS", isLocal ? 0 : 5000, { min: 0, max: MAX_SHUTDOWN_DELAY_MS });
 
@@ -145,11 +173,48 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   const auth = readAuth(reader, isLocal);
-  const history: HistoryRules = {
-    maxBuckets: reader.int("HISTORY_MAX_POINTS", HISTORY_POINTS.fallback, HISTORY_POINTS),
-    enabled: reader.boolean("HISTORY_ENABLED", true),
-  };
+  const runtimeConfigFile = reader.string("RUNTIME_CONFIG_FILE") ?? null;
+  const runtimeConfigPollMs = reader.int("RUNTIME_CONFIG_POLL_MS", 10_000, { min: 1000, max: 3_600_000 });
 
   if (reader.problems.length > 0) throw new ConfigError(reader.problems);
-  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, auth, history };
+  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, runtimeConfigFile, runtimeConfigPollMs, auth, history };
+}
+
+/** The runtime keys that the environment sets. */
+export function runtimeKeysInEnv(env: NodeJS.ProcessEnv): RuntimeKey[] {
+  const reader = new EnvReader(env);
+  return RUNTIME_KEYS.filter((key) => reader.string(key) !== undefined);
+}
+
+/**
+ * The settings that the text of the runtime file gives, as KEY=value lines; blank lines and lines starting with # are
+ * skipped. A missing key has its `startup` value, so that deleting a line undoes it; a bad or empty value keeps the one
+ * of `inForce`; a key in `envKeys` stays as the environment set it. The problems name lines and keys, never a value.
+ */
+export function parseRuntimeFile(
+  content: string,
+  { startup, inForce, envKeys }: { startup: RuntimeSettings; inForce: RuntimeSettings; envKeys: readonly string[] },
+): { settings: RuntimeSettings; problems: string[] } {
+  const problems: string[] = [];
+  const values = new Map<RuntimeKey, string>();
+  for (const [index, line] of content.split("\n").entries()) {
+    const text = line.trim();
+    if (text === "" || text.startsWith("#")) continue;
+    const separator = text.indexOf("=");
+    const key = RUNTIME_KEYS.find((known) => known === text.slice(0, separator).trim());
+    if (separator < 0 || key === undefined) problems.push(`Line ${index + 1} does not set one of ${RUNTIME_KEYS.join(", ")}`);
+    else if (envKeys.includes(key)) problems.push(`${key} is set in the environment, which wins over the file`);
+    else values.set(key, text.slice(separator + 1).trim());
+  }
+
+  for (const [key, value] of values) if (value === "") problems.push(`${key} is empty; delete the line to undo it`);
+
+  const reader = new EnvReader(Object.fromEntries(values));
+  // What a key falls back to: the value in force when the file names it, the one of the start when it does not.
+  const from = (key: RuntimeKey): RuntimeSettings => (values.has(key) ? inForce : startup);
+  const settings = readRuntime(reader, {
+    logLevel: from("LOG_LEVEL").logLevel,
+    history: { maxBuckets: from("HISTORY_MAX_POINTS").history.maxBuckets, enabled: from("HISTORY_ENABLED").history.enabled },
+  });
+  return { settings, problems: [...problems, ...reader.problems] };
 }
