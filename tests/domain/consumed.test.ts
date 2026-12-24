@@ -19,6 +19,10 @@ describe("readMarketMessage", () => {
     expect(projected(trade()).change).toEqual({ kind: "traded", sequence: 3, at: minute(3), yesPriceMicro: 615_000, volumeMicro: 2_500_000 });
   });
 
+  it("reads a sale, published as the buy of the other side it amounts to, like any trade", () => {
+    expect(projected(trade({ kind: "sale", side: "NO" })).change).toEqual(projected(trade()).change);
+  });
+
   it("takes the tenant from the envelope, and only stores an event whose data names another", () => {
     expect(projected({ ...trade(), tenantid: ACME.toUpperCase() }).tenantId).toBe(ACME);
     expect(readMarketMessage(trade({ tenantId: GLOBEX }))).toMatchObject({ disposition: "stored", cause: "unreadable", tenantId: ACME });
