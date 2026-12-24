@@ -85,3 +85,36 @@ export function sampleOf(doc: Doc, node: Doc, pick: "first" | "last", given: Rec
       throw new Error(`No sample for ${JSON.stringify(schema)}: give the property in the overrides`);
   }
 }
+
+export const openapi = readDoc("openapi.yaml");
+
+/** One JSON body that contracts/openapi.yaml describes; a shared answer counts at every operation that gives it. */
+export interface DescribedBody {
+  where: string;
+  status: number;
+  schema: Doc;
+  /** In lower case, as they arrive. */
+  headers: string[];
+  examples: unknown[];
+}
+
+export function describedBodies(): DescribedBody[] {
+  const operations = Object.values(openapi["paths"] as Record<string, Doc>).flatMap((path) => Object.values(path as Record<string, Doc>));
+  return operations.flatMap(({ operationId, responses }) =>
+    Object.entries(responses as Record<string, Doc>).flatMap(([status, declared]) =>
+      Object.values(resolve(openapi, declared)["content"] as Record<string, Doc>).map(({ schema, example, examples }) => ({
+        where: `${String(operationId)} ${status}`,
+        status: Number(status),
+        schema: schema as Doc,
+        headers: Object.keys((resolve(openapi, declared)["headers"] ?? {}) as Doc).map((name) => name.toLowerCase()),
+        examples: example === undefined ? Object.values((examples ?? {}) as Record<string, Doc>).map(({ value }) => value) : [example],
+      })),
+    ),
+  );
+}
+
+/** Errors of a value against a schema of contracts/openapi.yaml, which may point into its components. */
+export function answerErrors(schema: Doc, value: unknown): string[] {
+  const validate = ajv.compile({ ...schema, components: openapi["components"] });
+  return validate(value) ? [] : (validate.errors ?? []).map((error) => `${error.instancePath} ${error.message ?? ""}`.trim());
+}

@@ -1,5 +1,7 @@
 import { STATUS_CODES } from "node:http";
 import type { FastifyError, FastifyInstance, FastifyReply as Reply, FastifyRequest as Request } from "fastify";
+import { Unavailable, UseCaseError, ValidationFailed } from "../usecases/errors.js";
+import type { FieldError, UseCaseErrorKind } from "../usecases/errors.js";
 
 // Errors become HTTP answers in this file only, as RFC 9457 problem details.
 export const PROBLEM_CONTENT_TYPE = "application/problem+json";
@@ -62,9 +64,11 @@ interface ProblemInput {
   code: string;
   detail: string;
   details?: Readonly<Record<string, unknown>>;
+  /** The request's fields at fault. */
+  errors?: readonly FieldError[];
 }
 
-function toProblem(request: Request, { status, code, detail, details = {} }: ProblemInput): Problem {
+function toProblem(request: Request, { status, code, detail, details = {}, errors = [] }: ProblemInput): Problem {
   const [path = request.url] = request.url.split("?");
   return {
     ...extensionMembers(details),
@@ -74,6 +78,7 @@ function toProblem(request: Request, { status, code, detail, details = {} }: Pro
     detail,
     instance: path,
     code,
+    ...(errors.length > 0 ? { errors } : {}),
   };
 }
 
@@ -112,13 +117,41 @@ export interface ErrorDescription {
   headers: Record<string, string>;
   /** Unfiltered extension members of the error; see extensionMembers. */
   details: Readonly<Record<string, unknown>>;
+  errors?: readonly FieldError[];
 }
 
-export function describeError(error: FastifyError | HttpError): ErrorDescription {
+const STATUS_OF_KIND: Readonly<Record<UseCaseErrorKind, number>> = { validation: 400, not_found: 404, conflict: 409, unavailable: 503 };
+
+function describeUseCaseError(error: UseCaseError): ErrorDescription {
+  return {
+    unexpected: false,
+    status: STATUS_OF_KIND[error.kind],
+    code: error.code,
+    detail: error.message,
+    headers: error instanceof Unavailable ? { "retry-after": String(error.retryAfterSeconds) } : {},
+    details: error.extensions,
+    errors: error instanceof ValidationFailed ? error.fields : [],
+  };
+}
+
+/** One entry for each failure of a route's schema, named as the caller wrote the field. */
+function describeInvalidRequest(error: FastifyError): ErrorDescription {
+  const errors = (error.validation ?? []).map(({ instancePath, params, message = "is invalid" }) => {
+    const { missingProperty, additionalProperty } = params as { missingProperty?: string; additionalProperty?: string };
+    const field = missingProperty ?? additionalProperty ?? instancePath.split("/")[1] ?? error.validationContext ?? "request";
+    return { field, message };
+  });
+  const summary = errors.map(({ field, message }) => `${field} ${message}`).join("; ");
+  return { unexpected: false, status: 400, code: "validation_failed", detail: `The request is invalid: ${summary}`, headers: {}, details: {}, errors };
+}
+
+export function describeError(error: FastifyError | HttpError | UseCaseError): ErrorDescription {
+  if (error instanceof UseCaseError) return describeUseCaseError(error);
   if (error instanceof HttpError) {
     const { status, code, headers } = error;
     return { unexpected: false, status, code, headers, detail: error.message, details: {} };
   }
+  if (error.validation) return describeInvalidRequest(error);
   const status = statusOf(error);
   if (status < 400 || status >= 500) {
     return {
@@ -140,7 +173,7 @@ export function notFoundHandler(request: Request, reply: Reply): Reply {
 
 export function registerProblemHandlers(app: FastifyInstance): void {
   app.setNotFoundHandler(notFoundHandler);
-  app.setErrorHandler((error: FastifyError | HttpError, request, reply) => {
+  app.setErrorHandler((error: FastifyError | HttpError | UseCaseError, request, reply) => {
     const { headers, unexpected, ...input } = describeError(error);
     if (unexpected) request.log.error({ err: error }, "Unhandled error");
     return sendProblem(reply, toProblem(request, input), headers);

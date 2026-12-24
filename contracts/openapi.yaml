@@ -1,0 +1,530 @@
+openapi: 3.1.0
+info:
+  title: Chance market-data API
+  version: 0.1.0
+  description: |
+    What a tenant's users read: the list of its markets with current prices, one market, and the price history of one
+    market for a chart. The answers are built from the events of markets and trading, so they trail a trade by a moment.
+    A client that has just traded can name its trade with `afterSequence` and gets an answer only once it is included.
+
+    - A token is a JWT of the identity provider with `exp`. The tenant is the one alias of its `organization` claim,
+      a UUID, and the role is the group there, `/trader` or `/tenant-admin`; both read everything of their tenant.
+      A token of two organizations answers `401`. A `platform-admin`, or a token without a tenant or without a tenant
+      role, answers `403`. A suspended organization can still read.
+    - A market of another tenant answers `404`, like one that does not exist.
+    - A `...Micro` field is an exact integer in micro-units: a price is microcredits per share of YES (`550000` is 0.55
+      credits, and NO costs `1000000` minus that), a volume is microcredits traded.
+    - Errors are `application/problem+json` (RFC 9457) with a stable `code`; `type` is `urn:chance:problem:` followed by
+      the code with dashes.
+    - Every answer under `/v1` has `Cache-Control: private, no-store`, and every answer has `X-Correlation-Id`.
+    - The gateway forwards `/v1/market-data`; the health paths stay inside the cluster.
+servers:
+  - url: http://localhost:8080
+    description: Local run
+tags:
+  - name: Markets
+    description: A tenant's markets, their prices and history
+  - name: Health
+    description: Kubernetes probes
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/market-data/markets:
+    get:
+      tags: [Markets]
+      operationId: listMarkets
+      summary: Markets with their current prices
+      description: |
+        Either one page of the list, newest market first, narrowed by `status`, or the markets named in `ids`, so that a
+        page showing several positions asks once. `ids` cannot be combined with `status`, `limit` or `cursor`. Named
+        markets come back in the order of `ids`; unknown ones are left out and `nextCursor` is null. A market appears
+        once the event of its opening has arrived.
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/MarketStatus'}
+        - name: limit
+          in: query
+          description: Markets in one page
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - $ref: '#/components/parameters/Cursor'
+        - name: ids
+          in: query
+          description: 1 to 100 market ids separated by commas; a repeated id counts once
+          schema: {type: string, maxLength: 3800}
+          example: 018f3c1e-7a00-7000-8000-000000000101,018f3c1e-7a00-7000-8000-000000000102
+      responses:
+        '200':
+          description: The markets
+          headers:
+            Cache-Control: {$ref: '#/components/headers/CacheControl'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketPage'}
+              example:
+                items:
+                  - marketId: 018f3c1e-7a00-7000-8000-000000000101
+                    question: Will it rain at the picnic?
+                    status: open
+                    closeTime: '2026-11-03T10:00:00.000Z'
+                    openedAt: '2026-11-01T10:00:00.000Z'
+                    closedAt: null
+                    resolvedAt: null
+                    outcome: null
+                    startingPriceYesMicro: 400000
+                    lastPriceYesMicro: 550000
+                    currentPriceYesMicro: 550000
+                    volumeMicro: 20000000
+                    tradeCount: 2
+                    lastTradeSequence: 2
+                    lastTradeAt: '2026-11-01T10:02:00.000Z'
+                    version: 1
+                nextCursor: null
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+
+  /v1/market-data/markets/{marketId}:
+    get:
+      tags: [Markets]
+      operationId: getMarket
+      summary: One market and its current price
+      parameters:
+        - $ref: '#/components/parameters/MarketId'
+        - $ref: '#/components/parameters/AfterSequence'
+      responses:
+        '200':
+          description: The market
+          headers:
+            Cache-Control: {$ref: '#/components/headers/CacheControl'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Market'}
+              example:
+                marketId: 018f3c1e-7a00-7000-8000-000000000101
+                question: Will it rain at the picnic?
+                status: open
+                closeTime: '2026-11-03T10:00:00.000Z'
+                openedAt: '2026-11-01T10:00:00.000Z'
+                closedAt: null
+                resolvedAt: null
+                outcome: null
+                startingPriceYesMicro: 400000
+                lastPriceYesMicro: 550000
+                currentPriceYesMicro: 550000
+                volumeMicro: 20000000
+                tradeCount: 2
+                lastTradeSequence: 2
+                lastTradeAt: '2026-11-01T10:02:00.000Z'
+                version: 1
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Updating'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+
+  /v1/market-data/markets/{marketId}/history:
+    get:
+      tags: [Markets]
+      operationId: getMarketHistory
+      summary: The price of one market over time
+      description: |
+        The starting price of the market and one price for each trade, grouped into buckets of `interval`. Buckets are
+        aligned to the Unix epoch in UTC, so a `1h` bucket starts on the hour. Open and close follow the order of the
+        trades. A bucket without a trade is left out: a chart carries the last close forward, starting from
+        `previousCloseYesMicro`.
+
+        The range is `[from, to)`. `from` is rounded down to the start of its bucket and `to` defaults to now. Without
+        `from` the range is the newest buckets the service allows (1000 unless configured otherwise), not before the
+        market opened. A given `from` may be at most that many intervals before `to`; a longer range answers `400` with
+        `maxPoints`. The cursor keeps the range of the first page, so later pages neither move with the clock nor are
+        measured again. Send it with the same `interval`; `from` and `to` may be left out.
+      parameters:
+        - $ref: '#/components/parameters/MarketId'
+        - name: interval
+          in: query
+          schema:
+            type: string
+            enum: [1m, 5m, 15m, 1h, 4h, 1d]
+            default: 1h
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          schema: {type: string, format: date-time}
+        - name: limit
+          in: query
+          description: Buckets in one page
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/AfterSequence'
+      responses:
+        '200':
+          description: One page of the history
+          headers:
+            Cache-Control: {$ref: '#/components/headers/CacheControl'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/History'}
+              example:
+                marketId: 018f3c1e-7a00-7000-8000-000000000101
+                interval: 1h
+                from: '2026-11-01T10:00:00.000Z'
+                to: '2026-11-01T12:00:00.000Z'
+                previousCloseYesMicro: null
+                buckets:
+                  - start: '2026-11-01T10:00:00.000Z'
+                    openYesMicro: 400000
+                    highYesMicro: 550000
+                    lowYesMicro: 400000
+                    closeYesMicro: 550000
+                    volumeMicro: 20000000
+                    trades: 2
+                nextCursor: null
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Updating'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+
+  /health/startup:
+    get:
+      tags: [Health]
+      operationId: healthStartup
+      summary: Startup probe
+      description: Answers once the migrations have run and the server listens.
+      security: []
+      responses:
+        '200':
+          description: Started
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+              example:
+                status: up
+  /health/ready:
+    get:
+      tags: [Health]
+      operationId: healthReady
+      summary: Readiness probe
+      description: Asks the database. It answers `503` from the moment the process is told to stop.
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+              example:
+                status: up
+        '503': {$ref: '#/components/responses/NotReady'}
+  /health/live:
+    get:
+      tags: [Health]
+      operationId: healthLive
+      summary: Liveness probe
+      description: Looks at the process only.
+      security: []
+      responses:
+        '200':
+          description: Alive
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+              example:
+                status: up
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Verified against the keys of the identity provider; issuer, audience and `exp` are required.
+
+  headers:
+    CacheControl:
+      description: Nothing may store the answer
+      schema:
+        type: string
+        const: private, no-store
+    RetryAfter:
+      description: Seconds to wait before asking again
+      schema: {type: integer}
+
+  parameters:
+    MarketId:
+      name: marketId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Cursor:
+      name: cursor
+      in: query
+      description: '`nextCursor` of the previous page, unchanged'
+      schema: {type: string, minLength: 1, maxLength: 200}
+    AfterSequence:
+      name: afterSequence
+      in: query
+      description: |
+        The `tradeSequence` trading answered the caller's order with. Until that trade is included the answer is
+        `409 updating`; ask again shortly.
+      schema: {type: integer, minimum: 1, maximum: 9007199254740991}
+
+  responses:
+    BadRequest:
+      description: The request is invalid (`validation_failed`); `errors` names the fields
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: urn:chance:problem:validation-failed
+            title: Bad Request
+            status: 400
+            detail: The range spans more than 1000 buckets of 1m; choose a later from or a larger interval
+            instance: /v1/market-data/markets/018f3c1e-7a00-7000-8000-000000000101/history
+            code: validation_failed
+            maxPoints: 1000
+            errors:
+              - field: from
+                message: The range spans more than 1000 buckets of 1m; choose a later from or a larger interval
+    Unauthorized:
+      description: The token is missing or not valid (`unauthorized`)
+      headers:
+        WWW-Authenticate:
+          description: Bearer challenge
+          schema: {type: string}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: urn:chance:problem:unauthorized
+            title: Unauthorized
+            status: 401
+            detail: The token is not valid
+            instance: /v1/market-data/markets
+            code: unauthorized
+    Forbidden:
+      description: The caller may not read a tenant's markets (`forbidden`)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: urn:chance:problem:forbidden
+            title: Forbidden
+            status: 403
+            detail: The token does not belong to a tenant
+            instance: /v1/market-data/markets
+            code: forbidden
+    NotFound:
+      description: The tenant has no such market, or its opening has not arrived yet (`not_found`)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: urn:chance:problem:not-found
+            title: Not Found
+            status: 404
+            detail: There is no such market
+            instance: /v1/market-data/markets/018f3c1e-7a00-7000-8000-000000000999
+            code: not_found
+    Updating:
+      description: |
+        The trade named by `afterSequence` is not included yet (`updating`); `lastTradeSequence` is the newest one that
+        is.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: urn:chance:problem:updating
+            title: Conflict
+            status: 409
+            detail: The market data does not include that trade yet; ask again shortly
+            instance: /v1/market-data/markets/018f3c1e-7a00-7000-8000-000000000101
+            code: updating
+            lastTradeSequence: 2
+    ServiceUnavailable:
+      description: |
+        Ask again after `Retry-After`. `identity_provider_unavailable`: the signing keys cannot be fetched.
+        `tenant_not_ready`: the tenant is still being set up here, or its schema cannot be upgraded just now.
+        `history_paused`: the history is switched off.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            tenant_not_ready:
+              value:
+                type: urn:chance:problem:tenant-not-ready
+                title: Service Unavailable
+                status: 503
+                detail: This tenant is still being set up here; please try again in a moment
+                instance: /v1/market-data/markets
+                code: tenant_not_ready
+            history_paused:
+              value:
+                type: urn:chance:problem:history-paused
+                title: Service Unavailable
+                status: 503
+                detail: Price history is paused; please try again later
+                instance: /v1/market-data/markets/018f3c1e-7a00-7000-8000-000000000101/history
+                code: history_paused
+            identity_provider_unavailable:
+              value:
+                type: urn:chance:problem:identity-provider-unavailable
+                title: Service Unavailable
+                status: 503
+                detail: The token cannot be checked just now; try again shortly
+                instance: /v1/market-data/markets
+                code: identity_provider_unavailable
+    NotReady:
+      description: The database does not answer (`not_ready`) or the service is stopping (`shutting_down`)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            not_ready:
+              value:
+                type: urn:chance:problem:not-ready
+                title: Service Unavailable
+                status: 503
+                detail: The service is not ready
+                instance: /health/ready
+                code: not_ready
+            shutting_down:
+              value:
+                type: urn:chance:problem:shutting-down
+                title: Service Unavailable
+                status: 503
+                detail: The service is shutting down
+                instance: /health/ready
+                code: shutting_down
+
+  schemas:
+    MarketStatus:
+      type: string
+      enum: [open, closed, resolved]
+    PriceMicro:
+      type: integer
+      description: A price of YES that a market opened or traded at, in microcredits per share
+      minimum: 10000
+      maximum: 990000
+    Microcredits: {type: integer, minimum: 0, maximum: 9007199254740991}
+    Market:
+      type: object
+      additionalProperties: false
+      required: [marketId, question, status, closeTime, openedAt, closedAt, resolvedAt, outcome, startingPriceYesMicro, lastPriceYesMicro, currentPriceYesMicro, volumeMicro, tradeCount, lastTradeSequence, lastTradeAt, version]
+      properties:
+        marketId: {type: string, format: uuid}
+        question: {type: string, minLength: 1, maxLength: 200}
+        status: {$ref: '#/components/schemas/MarketStatus'}
+        closeTime: {type: string, format: date-time}
+        openedAt: {type: string, format: date-time}
+        closedAt: {type: ['string', 'null'], format: date-time}
+        resolvedAt: {type: ['string', 'null'], format: date-time}
+        outcome:
+          type: ['string', 'null']
+          enum: ['YES', 'NO', null]
+          description: Set exactly when the market is resolved
+        startingPriceYesMicro: {$ref: '#/components/schemas/PriceMicro'}
+        lastPriceYesMicro:
+          description: The price of the newest trade; null before the first one
+          oneOf:
+            - $ref: '#/components/schemas/PriceMicro'
+            - type: 'null'
+        currentPriceYesMicro:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: The price to show. `1000000` or `0` once resolved, else the last trade's, else the starting price
+        volumeMicro: {$ref: '#/components/schemas/Microcredits'}
+        tradeCount: {type: integer, minimum: 0}
+        lastTradeSequence:
+          type: integer
+          minimum: 0
+          description: The sequence of the newest trade included, 0 without one
+        lastTradeAt: {type: ['string', 'null'], format: date-time}
+        version:
+          type: integer
+          minimum: 1
+          description: The version of the market in markets
+    MarketPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/Market'}
+        nextCursor: {type: ['string', 'null']}
+    Bucket:
+      type: object
+      additionalProperties: false
+      required: [start, openYesMicro, highYesMicro, lowYesMicro, closeYesMicro, volumeMicro, trades]
+      properties:
+        start: {type: string, format: date-time}
+        openYesMicro: {$ref: '#/components/schemas/PriceMicro'}
+        highYesMicro: {$ref: '#/components/schemas/PriceMicro'}
+        lowYesMicro: {$ref: '#/components/schemas/PriceMicro'}
+        closeYesMicro: {$ref: '#/components/schemas/PriceMicro'}
+        volumeMicro: {$ref: '#/components/schemas/Microcredits'}
+        trades:
+          type: integer
+          minimum: 0
+          description: Trades in the bucket; the starting price is not one
+    History:
+      type: object
+      additionalProperties: false
+      required: [marketId, interval, from, to, previousCloseYesMicro, buckets, nextCursor]
+      properties:
+        marketId: {type: string, format: uuid}
+        interval:
+          type: string
+          enum: [1m, 5m, 15m, 1h, 4h, 1d]
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        previousCloseYesMicro:
+          description: The last price before this page; null when there is none
+          oneOf:
+            - $ref: '#/components/schemas/PriceMicro'
+            - type: 'null'
+        buckets:
+          type: array
+          maxItems: 500
+          items: {$ref: '#/components/schemas/Bucket'}
+        nextCursor: {type: ['string', 'null']}
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail, instance, code]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+        code: {type: string}
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: {type: string}
+              message: {type: string}
+        lastTradeSequence: {type: integer, minimum: 0}
+        maxPoints: {type: integer, minimum: 1}
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: up

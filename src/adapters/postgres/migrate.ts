@@ -17,6 +17,11 @@ export const MIGRATION_LOCK_KEY = 747_001;
  */
 const MIGRATION_LOCK_TIMEOUT_MS = 2000;
 
+/** Whether a statement gave up waiting for a lock: PostgreSQL's lock_not_available. */
+export function isLockTimeout(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "55P03";
+}
+
 const MIGRATION_FILE = /^(\d{3,})_[a-z0-9_]+\.sql$/;
 
 export type MigrationFolders = {

@@ -1,3 +1,4 @@
+import { createRemoteJWKSet } from "jose";
 import type pg from "pg";
 import { InboxPurge } from "./adapters/maintenance.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
@@ -13,6 +14,9 @@ import { createLogger } from "./logger.js";
 import { createShutdown, registerShutdownSignals } from "./shutdown.js";
 import type { Logger } from "./usecases/ports/runtime.js";
 import type { Store } from "./usecases/ports/store.js";
+import { GetHistory } from "./usecases/get-history.js";
+import { GetMarket } from "./usecases/get-market.js";
+import { ListMarkets } from "./usecases/list-markets.js";
 import { ProvisionTenant } from "./usecases/provision-tenant.js";
 import { RecordEvent } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
@@ -91,9 +95,16 @@ async function start(): Promise<void> {
   // Set by the first shutdown step; readiness reports it.
   let draining = false;
 
+  const { jwksUrl, issuer, audience, rolesClaim, tenantClaim } = config.auth;
   const app = buildApp({
     logger,
     health: { ping: () => store.ping(), isDraining: () => draining },
+    auth: { issuer, audience, rolesClaim, tenantClaim, getKey: createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) },
+    useCases: {
+      listMarkets: new ListMarkets(store),
+      getMarket: new GetMarket(store),
+      getHistory: new GetHistory({ store, clock: systemClock, rules: () => config.history }),
+    },
   });
   await app.listen({ host: "0.0.0.0", port: config.port });
   logger.info({ port: config.port }, "Listening");

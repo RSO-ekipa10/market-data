@@ -1,13 +1,33 @@
 # market-data
 
-The read side of **Chance**, meant to serve market lists and price history per tenant.
+The read side of **Chance**: market lists and price history per tenant.
 
-So far the repository holds the service skeleton (typed configuration, JSON logs, graceful shutdown, problem details of
-RFC 9457, the health probes, an image and a chart) and the rules that turn the events of the other services into market
-data, and the store that keeps it. The service consumes those events; no market data is served yet.
+It consumes the events of the other services, keeps a read model of them per tenant and serves it over HTTP.
 
 Each tenant is set up when `tenants` announces it, and markets and trades arrive from `markets` and `trading`. The three
 publishers are independent, so their events may come in any order and more than once.
+
+## What it does
+
+- Lists a tenant's markets with their current prices, newest first in pages, or the ones a page asks for by id.
+- Shows one market, after a given trade when the client has just made one.
+- Gives the price history of a market in buckets of 1 minute to 1 day, for a chart.
+
+The figures trail a trade by the time its event takes to arrive.
+
+## API
+
+[`contracts/openapi.yaml`](contracts/openapi.yaml) describes it, with an example of every answer.
+
+| Method and path | Answers |
+|---|---|
+| `GET /v1/market-data/markets` | A page of the markets, or those named in `ids` |
+| `GET /v1/market-data/markets/{marketId}` | One market |
+| `GET /v1/market-data/markets/{marketId}/history` | Its price history |
+
+A request needs a token of the identity provider. Traders and tenant admins read everything of their own tenant, also
+while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet answers
+`503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is busy.
 
 ## Units
 
@@ -112,6 +132,9 @@ curl -i http://localhost:8080/health/live
 Without `DATABASE_URL` the data stays in memory, and a tenant is registered when it is first asked for. Without
 `NATS_URL` nothing is consumed.
 
+The API checks tokens even locally: by default against a Keycloak of the identity repository on port 8081.
+[`compose.yaml`](compose.yaml) starts PostgreSQL and NATS, and its header says how to run the service with them.
+
 ## Tests
 
 ```bash
@@ -134,8 +157,8 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, the market, list and history reads | the domain |
 | `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the inbox purge, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
-| `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
-| `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
+| `contracts` | The HTTP API (OpenAPI), the consumed events (AsyncAPI) and copies of the publishers' contracts | |
+| `src/web` | The Fastify app, token checks, routes and their schemas, problem details | the domain, the use cases |
 | `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
 | `helm` | Chart with dev and prod values and a `helm test` smoke test | |
@@ -164,5 +187,7 @@ The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline
 ## Follow-ups
 
 - **What it needs to run.** PostgreSQL with the database and the login role `market_data`, which owns it, and the
-  secret `MARKET_DATA_ENV`; NATS with JetStream; tenants, markets and trading, which publish the streams.
+  secret `MARKET_DATA_ENV`; NATS with JetStream; tenants, markets and trading, which publish the streams; the identity
+  provider, and a gateway that forwards `/v1/market-data`.
+- **Clients.** The web app does not call the API yet. Its tokens have to carry the organization and its groups.
 - **Delivery.** The pipeline does not deploy yet (`deploy: false`); the secret has to exist before the first deploy.

@@ -11,7 +11,8 @@ import type { Side } from "./units.js";
 // - A trade is one point per market and sequence. Only a new point counts, and only the highest sequence gives the last
 //   price.
 
-export type MarketStatus = "open" | "closed" | "resolved";
+export const MARKET_STATUSES = ["open", "closed", "resolved"] as const;
+export type MarketStatus = (typeof MARKET_STATUSES)[number];
 
 export interface MarketSummary {
   marketId: string;
