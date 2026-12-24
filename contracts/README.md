@@ -5,6 +5,7 @@ What market-data serves and what it expects from the services that send it event
 | File | Contents |
 |---|---|
 | `openapi.yaml` | The HTTP API: routes, answers, errors, each with an example |
+| `graphql/schema.graphql` | The same three reads as GraphQL queries |
 | `asyncapi.yaml` | The five events the service reads and the fields it uses from each |
 | `external/` | The publishers' own AsyncAPI files, kept here so that the tests run from this repository alone |
 
@@ -20,6 +21,6 @@ tests. When the publisher's repository is checked out next to this one, a test a
 | tenants | `d5e9d6bc9482f7ecde16c7949cef1b2572d3d6e256aa951fcf02e204e18fe33b` |
 
 Paths under `/v1` change only compatibly; a breaking change needs a new prefix. Errors are problem details (RFC 9457)
-with a stable `code`.
+with a stable `code`; the GraphQL endpoint puts the same code into its errors. Its schema changes compatibly too.
 
 Fields ending in `Micro` are exact integers in micro-units (ADR-055).

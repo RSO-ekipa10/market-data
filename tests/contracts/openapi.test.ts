@@ -29,11 +29,13 @@ async function expectAnswer(h: Harness, route: string, url: string, status: numb
 }
 
 describe("contracts/openapi.yaml", () => {
-  it("describes exactly the routes the service registers", async () => {
+  it("describes exactly the routes the service registers, but for the GraphQL endpoint", async () => {
     const h = await createHarness();
     const registered = h.app.registeredRoutes.map(({ method, url }) => `${method} ${url.replace(/:(\w+)/g, "{$1}")}`);
     await h.close();
-    expect(registered.sort()).toEqual(operations.map(({ route }) => route).sort());
+    // Its contract is contracts/graphql/schema.graphql (graphql.test.ts).
+    const described = [...operations.map(({ route }) => route), "POST /v1/market-data/graphql"];
+    expect(registered.sort()).toEqual(described.sort());
   });
 
   it("asks for a token everywhere but on the health probes", () => {

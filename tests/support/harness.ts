@@ -1,10 +1,11 @@
 import type { OutgoingHttpHeaders } from "node:http";
 import { Writable } from "node:stream";
+import { DEFAULT_GRAPHQL_LIMITS } from "../../src/config.js";
 import { createLogger } from "../../src/logger.js";
 import { GetHistory } from "../../src/usecases/get-history.js";
 import { GetMarket } from "../../src/usecases/get-market.js";
 import { ListMarkets } from "../../src/usecases/list-markets.js";
-import type { HistoryRules } from "../../src/usecases/ports/runtime.js";
+import type { GraphqlSettings, HistoryRules } from "../../src/usecases/ports/runtime.js";
 import { buildApp } from "../../src/web/app.js";
 import type { AuthOptions } from "../../src/web/auth.js";
 import { createCore } from "./core.js";
@@ -15,7 +16,7 @@ import { createIdentity } from "./tokens.js";
  * The application over a memory store that holds the tenant ACME, with an in-memory log, health checks that a test can
  * flip and tokens signed by a key of the run.
  */
-export async function createHarness(options: { getKey?: AuthOptions["getKey"]; local?: boolean } = {}) {
+export async function createHarness(options: { getKey?: AuthOptions["getKey"]; local?: boolean; graphql?: Partial<GraphqlSettings> } = {}) {
   const core = createCore();
   await core.createTenant(tenantCreated());
   const identity = await createIdentity();
@@ -37,6 +38,7 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
       isDraining: () => state.draining,
     },
     auth: { ...identity.auth, ...(options.getKey && { getKey: options.getKey }) },
+    graphql: { introspection: false, ...DEFAULT_GRAPHQL_LIMITS, ...options.graphql },
     ...(options.local && { local: { provisionTenant: core.provisioning, recordEvent: core.recording } }),
     useCases: {
       listMarkets: new ListMarkets(core.store),

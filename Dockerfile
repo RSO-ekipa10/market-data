@@ -22,6 +22,8 @@ COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 # The service runs these when it starts.
 COPY migrations ./migrations
+# The GraphQL schema is read at start.
+COPY contracts/graphql ./contracts/graphql
 # The chart also runs the container as a non-root user with a read-only root file system; "node" is the image's own.
 USER node
 # The API and the health probes share this port.

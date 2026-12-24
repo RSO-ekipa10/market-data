@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // graphql ships two builds, and graphql refuses a mix of them. mercurius and Node take the CommonJS one; without this
+  // line Vite takes the other for the source files.
+  resolve: { alias: [{ find: /^graphql$/, replacement: "graphql/index.js" }] },
   test: {
     include: ["tests/**/*.test.ts"],
     exclude: ["node_modules/**", "tests/integration/**"],

@@ -119,6 +119,7 @@ async function start(): Promise<void> {
     health: { ping: () => store.ping(), isDraining: () => draining },
     auth: { issuer, audience, rolesClaim, tenantClaim, getKey: createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) },
     local,
+    graphql: config.graphql,
     useCases: {
       listMarkets: new ListMarkets(store),
       getMarket: new GetMarket(store),

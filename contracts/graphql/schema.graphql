@@ -1,0 +1,131 @@
+"""
+The GraphQL face of market-data, served at POST /v1/market-data/graphql (ADR-023). The service builds its schema from
+this file at start.
+
+It offers the three reads of the REST API (contracts/openapi.yaml): the same use cases, tokens, units and errors. Only
+the token names a tenant, and there are no mutations or subscriptions, since the read model changes by events alone.
+
+A failed field is null and has an entry in `errors`. `extensions.code` is the code of the REST problem for the same
+condition and `extensions.status` its HTTP status. A query is refused before it runs, with status 400, when it is
+deeper or costs more than the service allows, or selects more than 200 fields and fragment spreads.
+"""
+schema {
+  query: Query
+}
+
+"""
+An RFC 3339 date-time. Answers are in UTC with milliseconds, such as `2026-11-11T12:00:00.000Z`.
+"""
+scalar DateTime @specifiedBy(url: "https://datatracker.ietf.org/doc/html/rfc3339#section-5.6")
+
+"""
+A whole number up to 9007199254740991 either way, for figures that outgrow the 32 bits of Int.
+"""
+scalar Long
+
+enum MarketStatus {
+  OPEN
+  CLOSED
+  RESOLVED
+}
+
+"How a market was resolved."
+enum Outcome {
+  YES
+  NO
+}
+
+"The width of a price bucket. Buckets are counted from the Unix epoch, in UTC."
+enum HistoryInterval {
+  ONE_MINUTE
+  FIVE_MINUTES
+  FIFTEEN_MINUTES
+  ONE_HOUR
+  FOUR_HOURS
+  ONE_DAY
+}
+
+"A market with its current price. Prices are microcredits per share of YES, volumes microcredits (ADR-055)."
+type Market {
+  marketId: ID!
+  question: String!
+  status: MarketStatus!
+  closeTime: DateTime!
+  openedAt: DateTime!
+  closedAt: DateTime
+  resolvedAt: DateTime
+  "Null until the market is resolved."
+  outcome: Outcome
+  startingPriceYesMicro: Int!
+  "Null until the first trade."
+  lastPriceYesMicro: Int
+  "1000000 or 0 once resolved, before that the last trade's price, else the starting price."
+  currentPriceYesMicro: Int!
+  volumeMicro: Long!
+  tradeCount: Long!
+  lastTradeSequence: Long!
+  lastTradeAt: DateTime
+  "The version of the market's status, as markets numbers it."
+  version: Int!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  "Pass it as `after` for the next page; null on the last one. Opaque."
+  endCursor: String
+}
+
+type MarketPage {
+  items: [Market!]!
+  pageInfo: PageInfo!
+}
+
+"The trades of one bucket; open and close follow the trade sequence."
+type PriceBucket {
+  start: DateTime!
+  openYesMicro: Int!
+  highYesMicro: Int!
+  lowYesMicro: Int!
+  closeYesMicro: Int!
+  volumeMicro: Long!
+  trades: Long!
+}
+
+"The price history of a market, oldest first. A bucket without trades is left out."
+type PriceHistory {
+  marketId: ID!
+  interval: HistoryInterval!
+  "The range that the first page resolved; later pages keep it."
+  from: DateTime!
+  to: DateTime!
+  "The last price before this page, which a chart carries up to the first bucket."
+  previousCloseYesMicro: Int
+  buckets: [PriceBucket!]!
+  pageInfo: PageInfo!
+}
+
+"Each query needs the bearer token of a trader or tenant admin and reads that tenant."
+type Query {
+  """
+  The markets, newest first: a page of `first` (1 to 100, default 20) after the cursor `after`, or the 1 to 100 markets
+  named in `ids`, in that order, unknown ones left out. `ids` cannot be combined with the other arguments.
+  """
+  markets(status: MarketStatus, ids: [ID!], first: Int, after: String): MarketPage
+
+  "One market. With `afterSequence`, the error `updating` until the read model has the trade of that sequence."
+  market(id: ID!, afterSequence: Long): Market
+
+  """
+  Price buckets of `interval` (default ONE_HOUR), `first` to a page (1 to 500, default 100). Without `from` the range
+  is as many buckets as the service allows, but none before the market opened; `to` defaults to now.
+  """
+  history(
+    marketId: ID!
+    interval: HistoryInterval
+    from: DateTime
+    to: DateTime
+    first: Int
+    after: String
+    afterSequence: Long
+  ): PriceHistory
+}

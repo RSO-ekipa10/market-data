@@ -25,6 +25,11 @@ env:
   RUNTIME_CONFIG_POLL_MS: "10000"
   # Connections of one Pod to PostgreSQL.
   DATABASE_POOL_MAX: "5"
+  # The GraphQL endpoint. Introspection stays off in a cluster: the schema is contracts/graphql/schema.graphql. A query
+  # deeper than GRAPHQL_MAX_DEPTH (1 to 10) or costlier than GRAPHQL_MAX_COMPLEXITY (10 to 100000) is refused.
+  GRAPHQL_INTROSPECTION: "false"
+  GRAPHQL_MAX_DEPTH: "5"
+  GRAPHQL_MAX_COMPLEXITY: "5000"
 
 # Applied by the running service, without a restart (ADR-037). They become the ConfigMap <release>-runtime, which the
 # Pods mount as a directory. A change reaches the Pods within about a minute, which the kubelet takes to update the file,

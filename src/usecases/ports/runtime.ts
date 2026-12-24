@@ -11,6 +11,15 @@ export interface Clock {
   now(): Date;
 }
 
+/** The bounds of the GraphQL endpoint, set at start. */
+export interface GraphqlSettings {
+  /** Whether `__schema` and `__type` are answered. */
+  introspection: boolean;
+  /** Levels of nested fields. */
+  maxDepth: number;
+  maxComplexity: number;
+}
+
 /** What may change about the price history while the service runs (ADR-037). */
 export interface HistoryRules {
   /** The widest range one history request may span. */

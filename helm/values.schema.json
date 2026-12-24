@@ -146,6 +146,20 @@
           "pattern": "^([1-9]|[1-4][0-9]|50)$",
           "description": "1 to 50, the range src/config.ts accepts."
         },
+        "GRAPHQL_INTROSPECTION": {
+          "type": "string",
+          "enum": ["true", "false"]
+        },
+        "GRAPHQL_MAX_DEPTH": {
+          "type": "string",
+          "pattern": "^([1-9]|10)$",
+          "description": "1 to 10, the range src/config.ts accepts."
+        },
+        "GRAPHQL_MAX_COMPLEXITY": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]{1,4}|100000)$",
+          "description": "10 to 100000, the range src/config.ts accepts."
+        },
         "SHUTDOWN_DELAY_MS": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]{0,3}|1[0-4][0-9]{3}|15000)$",
