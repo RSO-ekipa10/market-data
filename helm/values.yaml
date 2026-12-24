@@ -14,6 +14,12 @@ env:
   APP_ENV: production
   # The NATS server with JetStream, by its Kubernetes service name. Required: the Pod stops at start without it.
   NATS_URL: nats://nats:4222
+  # What a user's token is checked against. The issuer is the local default; values-prod.yaml empties it.
+  AUTH_JWKS_URL: http://identity:8080/realms/chance/protocol/openid-connect/certs
+  AUTH_ISSUER: http://localhost:8081/realms/chance
+  AUTH_AUDIENCE: chance
+  AUTH_ROLES_CLAIM: realm_access.roles
+  AUTH_TENANT_CLAIM: organization
   # Connections of one Pod to PostgreSQL.
   DATABASE_POOL_MAX: "5"
 

@@ -1,3 +1,5 @@
+import type { HistoryRules } from "./usecases/ports/runtime.js";
+
 // Startup configuration from environment variables. Every invalid setting is collected and reported together; the
 // message names the variable, never its value.
 
@@ -6,6 +8,27 @@ const APP_ENV_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** Longest accepted drain delay: plus the 10 s a close may take, a shutdown still ends within the chart's 30 s grace period. */
 export const MAX_SHUTDOWN_DELAY_MS = 15_000;
+
+/** The bounds of HISTORY_MAX_POINTS. */
+export const HISTORY_POINTS = { min: 10, max: 10_000, fallback: 1000 };
+
+/** What a local run checks tokens against when nothing else is set: a Keycloak of the identity repository. */
+export const LOCAL_AUTH = {
+  jwksUrl: "http://localhost:8081/realms/chance/protocol/openid-connect/certs",
+  issuer: "http://localhost:8081/realms/chance",
+  audience: "chance",
+};
+
+/** How the users' tokens are checked. */
+export interface AuthSettings {
+  jwksUrl: string;
+  issuer: string;
+  audience: string;
+  /** Dot path to the realm roles inside a token. */
+  rolesClaim: string;
+  /** Dot path to the organization claim. */
+  tenantClaim: string;
+}
 
 export interface Config {
   /** "local" marks a run on a developer machine; anything else (default "production") is a deployment. */
@@ -20,6 +43,8 @@ export interface Config {
   databasePoolMax: number;
   /** The broker the events are consumed from. Null only when isLocal: nothing is then consumed. */
   natsUrl: string | null;
+  auth: AuthSettings;
+  history: HistoryRules;
 }
 
 export class ConfigError extends Error {
@@ -49,6 +74,15 @@ class EnvReader {
     return fallback;
   }
 
+  /** "true" or "false"; anything else is a problem, so that a typo does not pass for either. */
+  boolean(name: string, fallback: boolean): boolean {
+    const raw = this.string(name);
+    if (raw === undefined) return fallback;
+    if (raw === "true" || raw === "false") return raw === "true";
+    this.problems.push(`${name} must be true or false`);
+    return fallback;
+  }
+
   /** A connection string of one of the given protocols, or null. The value holds a password, so it is never repeated. */
   url(name: string, protocols: readonly string[]): string | null {
     const raw = this.string(name);
@@ -66,6 +100,25 @@ class EnvReader {
     this.problems.push(`${name} must be one of: ${options.join(", ")}`);
     return fallback;
   }
+}
+
+function readAuth(reader: EnvReader, isLocal: boolean): AuthSettings {
+  const required = (name: string, meaning: string, local: string): string => {
+    const value = reader.string(name);
+    if (value !== undefined) return value;
+    if (!isLocal) reader.problems.push(`${name} is required (${meaning}); only APP_ENV=local may leave it out`);
+    return local;
+  };
+  const jwksUrl = required("AUTH_JWKS_URL", "where the identity provider publishes its signing keys", LOCAL_AUTH.jwksUrl);
+  // Reports a value that is no web address.
+  reader.url("AUTH_JWKS_URL", ["http:", "https:"]);
+  return {
+    jwksUrl,
+    issuer: required("AUTH_ISSUER", "the issuer of the tokens", LOCAL_AUTH.issuer),
+    audience: required("AUTH_AUDIENCE", "the audience of the tokens", LOCAL_AUTH.audience),
+    rolesClaim: reader.string("AUTH_ROLES_CLAIM") ?? "realm_access.roles",
+    tenantClaim: reader.string("AUTH_TENANT_CLAIM") ?? "organization",
+  };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -91,6 +144,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     reader.problems.push("NATS_URL is required (the NATS server with the events of the other services); only APP_ENV=local may leave it out");
   }
 
+  const auth = readAuth(reader, isLocal);
+  const history: HistoryRules = {
+    maxBuckets: reader.int("HISTORY_MAX_POINTS", HISTORY_POINTS.fallback, HISTORY_POINTS),
+    enabled: reader.boolean("HISTORY_ENABLED", true),
+  };
+
   if (reader.problems.length > 0) throw new ConfigError(reader.problems);
-  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl };
+  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, auth, history };
 }

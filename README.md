@@ -74,6 +74,14 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `DATABASE_POOL_MAX` | `5` | Most connections to the database, 1 to 50 |
 | `NATS_URL` | required (local: none) | The NATS server with JetStream, `nats://` or `tls://`. Only `APP_ENV=local` may leave it out, and nothing is then consumed |
 
+| `AUTH_JWKS_URL` | required (local: Keycloak on port 8081) | Where the identity provider publishes the keys that sign its tokens |
+| `AUTH_ISSUER` | required (local: `http://localhost:8081/realms/chance`) | The `iss` a token must have |
+| `AUTH_AUDIENCE` | required (local: `chance`) | The `aud` a token must have |
+| `AUTH_ROLES_CLAIM` | `realm_access.roles` | Path to the realm roles inside a token |
+| `AUTH_TENANT_CLAIM` | `organization` | Path to the organization claim |
+| `HISTORY_MAX_POINTS` | `1000` | The most buckets one history request may span, 10 to 10000 |
+| `HISTORY_ENABLED` | `true` | `false` pauses the price history |
+
 At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
 answers `503` while the database does not respond.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, MAX_SHUTDOWN_DELAY_MS, loadConfig } from "../src/config.js";
+import { ConfigError, LOCAL_AUTH, MAX_SHUTDOWN_DELAY_MS, loadConfig } from "../src/config.js";
 
 function problemsOf(env: NodeJS.ProcessEnv): string[] {
   try {
@@ -11,12 +11,19 @@ function problemsOf(env: NodeJS.ProcessEnv): string[] {
   return [];
 }
 
-const PRODUCTION = { DATABASE_URL: "postgres://market_data:secret@db:5432/market_data", NATS_URL: "nats://nats:4222" };
+const AUTH = {
+  AUTH_JWKS_URL: "http://identity:8080/realms/chance/protocol/openid-connect/certs",
+  AUTH_ISSUER: "https://chance.example/realms/chance",
+  AUTH_AUDIENCE: "chance",
+};
+const PRODUCTION = { DATABASE_URL: "postgres://market_data:secret@db:5432/market_data", NATS_URL: "nats://nats:4222", ...AUTH };
 
 describe("loadConfig", () => {
   it("runs locally with in-memory defaults and no wait on shutdown", () => {
     const config = loadConfig({ APP_ENV: "local" });
     expect(config).toMatchObject({ appEnv: "local", isLocal: true, port: 8080, logLevel: "info", shutdownDelayMs: 0, databaseUrl: null, databasePoolMax: 5, natsUrl: null });
+    expect(config.auth).toEqual({ ...LOCAL_AUTH, rolesClaim: "realm_access.roles", tenantClaim: "organization" });
+    expect(config.history).toEqual({ maxBuckets: 1000, enabled: true });
   });
 
   it("defaults to production with a drain delay of five seconds", () => {
@@ -26,6 +33,20 @@ describe("loadConfig", () => {
   it("reads every setting", () => {
     const config = loadConfig({ ...PRODUCTION, APP_ENV: "dev", PORT: "9000", LOG_LEVEL: "debug", SHUTDOWN_DELAY_MS: String(MAX_SHUTDOWN_DELAY_MS), DATABASE_POOL_MAX: "20" });
     expect(config).toMatchObject({ appEnv: "dev", isLocal: false, port: 9000, logLevel: "debug", shutdownDelayMs: MAX_SHUTDOWN_DELAY_MS, databaseUrl: PRODUCTION.DATABASE_URL, databasePoolMax: 20, natsUrl: "nats://nats:4222" });
+  });
+
+  it("reads the token and history settings", () => {
+    const config = loadConfig({ ...PRODUCTION, AUTH_ROLES_CLAIM: "roles", AUTH_TENANT_CLAIM: "org", HISTORY_MAX_POINTS: "10", HISTORY_ENABLED: "false" });
+    expect(config.auth).toEqual({ jwksUrl: AUTH.AUTH_JWKS_URL, issuer: AUTH.AUTH_ISSUER, audience: "chance", rolesClaim: "roles", tenantClaim: "org" });
+    expect(config.history).toEqual({ maxBuckets: 10, enabled: false });
+  });
+
+  it("reports a bad token or history setting", () => {
+    expect(problemsOf({ ...PRODUCTION, AUTH_JWKS_URL: "identity:8080", HISTORY_MAX_POINTS: "9", HISTORY_ENABLED: "no" })).toEqual([
+      "AUTH_JWKS_URL must be a URL that starts with http:// or https://",
+      "HISTORY_MAX_POINTS must be an integer from 10 to 10000",
+      "HISTORY_ENABLED must be true or false",
+    ]);
   });
 
   it("treats blank values as not set", () => {
@@ -47,7 +68,7 @@ describe("loadConfig", () => {
     expect(problemsOf({ ...PRODUCTION, PORT: value })).toEqual(["PORT must be an integer from 1 to 65535"]);
   });
 
-  it.each(["DATABASE_URL", "NATS_URL"])("requires %s outside a local run", (name) => {
+  it.each(["DATABASE_URL", "NATS_URL", "AUTH_JWKS_URL", "AUTH_ISSUER", "AUTH_AUDIENCE"])("requires %s outside a local run", (name) => {
     expect(problemsOf({ ...PRODUCTION, [name]: " " })).toEqual([expect.stringContaining(`${name} is required`)]);
   });
 

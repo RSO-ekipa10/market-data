@@ -103,12 +103,17 @@
           "enum": ["PORT", "DATABASE_URL"]
         }
       },
-      "required": ["NATS_URL"],
+      "required": ["NATS_URL", "AUTH_JWKS_URL", "AUTH_ISSUER", "AUTH_AUDIENCE"],
       "properties": {
         "NATS_URL": {
           "type": "string",
           "pattern": "^(nats|tls)://[^/\\s]+$",
           "description": "A nats:// or tls:// URL, what src/config.ts accepts."
+        },
+        "AUTH_JWKS_URL": {
+          "type": "string",
+          "pattern": "^https?://",
+          "description": "An http:// or https:// URL, what src/config.ts accepts."
         },
         "APP_ENV": {
           "type": "string",
