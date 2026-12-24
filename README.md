@@ -14,6 +14,9 @@ As in the other services (ADR-055), every quantity is an exact integer in micro-
 trade's price is accepted as trading's contract publishes it (any integer of the range); a market's starting price,
 which markets sends as a decimal with two places, is converted exactly.
 
+An event that PostgreSQL could not store (a NUL character or half a surrogate pair anywhere in it, or nesting beyond 32
+levels) is not kept for its tenant. A time whose year in UTC is outside 0000 to 9999 makes an event unreadable.
+
 ## Configuration
 
 Settings come from environment variables. The service refuses to start with a message that names every invalid
