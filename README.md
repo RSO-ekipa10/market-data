@@ -90,7 +90,7 @@ Three durable JetStream consumers named `market-data` read the streams from the 
 | Stream | Subjects | What happens |
 |---|---|---|
 | `TENANTS` | `chance.tenants.TenantCreated.*` | The tenant gets its schema. A message that cannot be used is logged and skipped |
-| `MARKETS` | `chance.markets.>` | Every event is logged; opening, closing and resolution are also projected |
+| `MARKETS` | `chance.markets.>` | Every event is logged, share links included; opening, closing and resolution are also projected |
 | `TRADING` | `chance.trading.TradeExecuted.*` | Logged and projected |
 
 A message is acknowledged after the database commit. One that fails is delivered again after 5 seconds, and on its
