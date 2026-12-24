@@ -11,12 +11,12 @@ function problemsOf(env: NodeJS.ProcessEnv): string[] {
   return [];
 }
 
-const PRODUCTION = { DATABASE_URL: "postgres://market_data:secret@db:5432/market_data" };
+const PRODUCTION = { DATABASE_URL: "postgres://market_data:secret@db:5432/market_data", NATS_URL: "nats://nats:4222" };
 
 describe("loadConfig", () => {
   it("runs locally with in-memory defaults and no wait on shutdown", () => {
     const config = loadConfig({ APP_ENV: "local" });
-    expect(config).toMatchObject({ appEnv: "local", isLocal: true, port: 8080, logLevel: "info", shutdownDelayMs: 0, databaseUrl: null, databasePoolMax: 5 });
+    expect(config).toMatchObject({ appEnv: "local", isLocal: true, port: 8080, logLevel: "info", shutdownDelayMs: 0, databaseUrl: null, databasePoolMax: 5, natsUrl: null });
   });
 
   it("defaults to production with a drain delay of five seconds", () => {
@@ -25,7 +25,7 @@ describe("loadConfig", () => {
 
   it("reads every setting", () => {
     const config = loadConfig({ ...PRODUCTION, APP_ENV: "dev", PORT: "9000", LOG_LEVEL: "debug", SHUTDOWN_DELAY_MS: String(MAX_SHUTDOWN_DELAY_MS), DATABASE_POOL_MAX: "20" });
-    expect(config).toMatchObject({ appEnv: "dev", isLocal: false, port: 9000, logLevel: "debug", shutdownDelayMs: MAX_SHUTDOWN_DELAY_MS, databaseUrl: PRODUCTION.DATABASE_URL, databasePoolMax: 20 });
+    expect(config).toMatchObject({ appEnv: "dev", isLocal: false, port: 9000, logLevel: "debug", shutdownDelayMs: MAX_SHUTDOWN_DELAY_MS, databaseUrl: PRODUCTION.DATABASE_URL, databasePoolMax: 20, natsUrl: "nats://nats:4222" });
   });
 
   it("treats blank values as not set", () => {
@@ -47,11 +47,15 @@ describe("loadConfig", () => {
     expect(problemsOf({ ...PRODUCTION, PORT: value })).toEqual(["PORT must be an integer from 1 to 65535"]);
   });
 
-  it("requires the database outside a local run", () => {
-    expect(problemsOf({ DATABASE_URL: " " })).toEqual([expect.stringContaining("DATABASE_URL is required")]);
+  it.each(["DATABASE_URL", "NATS_URL"])("requires %s outside a local run", (name) => {
+    expect(problemsOf({ ...PRODUCTION, [name]: " " })).toEqual([expect.stringContaining(`${name} is required`)]);
+  });
+
+  it("rejects a NATS_URL of another protocol", () => {
+    expect(problemsOf({ ...PRODUCTION, NATS_URL: "http://nats:4222" })).toEqual(["NATS_URL must be a URL that starts with nats:// or tls://"]);
   });
 
   it.each(["db:5432", "mysql://user:hunter2@db/x"])("rejects DATABASE_URL=%s without repeating it", (value) => {
-    expect(problemsOf({ DATABASE_URL: value })).toEqual(["DATABASE_URL must be a URL that starts with postgres:// or postgresql://"]);
+    expect(problemsOf({ ...PRODUCTION, DATABASE_URL: value })).toEqual(["DATABASE_URL must be a URL that starts with postgres:// or postgresql://"]);
   });
 });

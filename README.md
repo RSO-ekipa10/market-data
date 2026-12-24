@@ -4,7 +4,10 @@ The read side of **Chance**, meant to serve market lists and price history per t
 
 So far the repository holds the service skeleton (typed configuration, JSON logs, graceful shutdown, problem details of
 RFC 9457, the health probes, an image and a chart) and the rules that turn the events of the other services into market
-data, and the store that keeps it. Nothing reads the events yet, and no market data is served.
+data, and the store that keeps it. The service consumes those events; no market data is served yet.
+
+Each tenant is set up when `tenants` announces it, and markets and trades arrive from `markets` and `trading`. The three
+publishers are independent, so their events may come in any order and more than once.
 
 ## Units
 
@@ -16,6 +19,26 @@ which markets sends as a decimal with two places, is converted exactly.
 
 An event that PostgreSQL could not store (a NUL character or half a surrogate pair anywhere in it, or nesting beyond 32
 levels) is not kept for its tenant. A time whose year in UTC is outside 0000 to 9999 makes an event unreadable.
+
+## Events
+
+Three durable JetStream consumers named `market-data` read the streams from the oldest message they hold:
+
+| Stream | Subjects | What happens |
+|---|---|---|
+| `TENANTS` | `chance.tenants.TenantCreated.*` | The tenant gets its schema. A message that cannot be used is logged and skipped |
+| `MARKETS` | `chance.markets.>` | Every event is logged; opening, closing and resolution are also projected |
+| `TRADING` | `chance.trading.TradeExecuted.*` | Logged and projected |
+
+A message is acknowledged after the database commit. One that fails is delivered again after 5 seconds, and on its
+twentieth failed delivery it is parked; one that no delivery could store is parked at once. A parked message goes to
+`shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
+does not exist yet is waited for. The inbox of processed event ids is purged after 31 days, a day more than the
+publishers keep their messages.
+
+A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
+resolve and delete the old rows of `shared.parked_events` then: a new message with the number of an old row cannot be
+parked and keeps coming back.
 
 ## The read model
 
@@ -49,6 +72,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
 | `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
 | `DATABASE_POOL_MAX` | `5` | Most connections to the database, 1 to 50 |
+| `NATS_URL` | required (local: none) | The NATS server with JetStream, `nats://` or `tls://`. Only `APP_ENV=local` may leave it out, and nothing is then consumed |
 
 At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
 answers `503` while the database does not respond.
@@ -60,8 +84,8 @@ that were already on their way:
 
 1. **Drain.** `GET /health/ready` answers `503` from this moment. The service keeps serving requests for
    `SHUTDOWN_DELAY_MS` (default 5 seconds), the time the load balancer needs to take the Pod out of rotation.
-2. **Close.** The HTTP server stops accepting requests and finishes the ones in flight, then the process exits with `0`.
-   If closing takes more than 10 seconds after the delay, it exits with `1`.
+2. **Close.** The HTTP server stops accepting requests and finishes the ones in flight, the consumers finish the message
+   in hand, then the process exits with `0`. If closing takes more than 10 seconds after the delay, it exits with `1`.
 
 The delay is limited to 15 seconds, so delay plus close always ends inside the 30 seconds Kubernetes allows before it
 sends SIGKILL.
@@ -77,7 +101,8 @@ APP_ENV=local npm start
 curl -i http://localhost:8080/health/live
 ```
 
-Without `DATABASE_URL` the data stays in memory, and a tenant is registered when it is first asked for.
+Without `DATABASE_URL` the data stays in memory, and a tenant is registered when it is first asked for. Without
+`NATS_URL` nothing is consumed.
 
 ## Tests
 
@@ -85,8 +110,10 @@ Without `DATABASE_URL` the data stays in memory, and a tenant is registered when
 npm run lint                     # ESLint, including the layer rules below
 npm run typecheck
 npm test                         # unit and web tests; npm test -- --coverage for the coverage report (80 % threshold)
-npm run test:integration         # the migrations and the PostgreSQL store on a real server; needs Docker
+npm run test:integration         # the PostgreSQL store and the JetStream consumer on real servers; needs Docker
 ```
+
+The integration tests also run two consumers on one durable and check that each message reaches exactly one of them.
 
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
 `helm template market-data helm -f helm/values-prod.yaml` through `kubeconform -strict`.
@@ -97,11 +124,11 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
 | `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, the market, list and history reads | the domain |
-| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the clock | the domain, the ports |
+| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the inbox purge, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
-| `src/main.ts` | Composition root: configuration, logger, web application, shutdown | everything |
+| `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
 | `helm` | Chart with dev and prod values and a `helm test` smoke test | |
 
@@ -128,5 +155,6 @@ The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline
 
 ## Follow-ups
 
-- **Infrastructure.** The database and the login role `market_data`, which owns it, and the secret `MARKET_DATA_ENV`.
+- **What it needs to run.** PostgreSQL with the database and the login role `market_data`, which owns it, and the
+  secret `MARKET_DATA_ENV`; NATS with JetStream; tenants, markets and trading, which publish the streams.
 - **Delivery.** The pipeline does not deploy yet (`deploy: false`); the secret has to exist before the first deploy.

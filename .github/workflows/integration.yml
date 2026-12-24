@@ -1,6 +1,6 @@
-# Runs the tests that need a real PostgreSQL 18 (Testcontainers starts it on the runner's Docker daemon): the
-# migrations and the PostgreSQL store. The shared pipeline in ci-cd.yml leaves that adapter out of its coverage gate,
-# so this is the only check of its code.
+# Runs the tests that need a real PostgreSQL 18 or NATS (Testcontainers starts them on the runner's Docker daemon):
+# the migrations, the PostgreSQL store and the JetStream consumer. The shared pipeline in ci-cd.yml leaves those
+# adapters out of its coverage gate, so this is the only check of their code.
 name: integration
 
 on:

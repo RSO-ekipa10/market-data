@@ -12,6 +12,8 @@ env:
   # 10 seconds a close may take, it has to fit into the Deployment's terminationGracePeriodSeconds (30).
   SHUTDOWN_DELAY_MS: "5000"
   APP_ENV: production
+  # The NATS server with JetStream, by its Kubernetes service name. Required: the Pod stops at start without it.
+  NATS_URL: nats://nats:4222
   # Connections of one Pod to PostgreSQL.
   DATABASE_POOL_MAX: "5"
 

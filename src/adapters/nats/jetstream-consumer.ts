@@ -1,0 +1,165 @@
+import { AckPolicy, DeliverPolicy, JetStreamApiCodes, JetStreamApiError, jetstream, jetstreamManager } from "@nats-io/jetstream";
+import type { ConsumerMessages, JetStreamManager } from "@nats-io/jetstream";
+import { connect, nanos } from "@nats-io/transport-node";
+import type { NatsConnection } from "@nats-io/transport-node";
+import type { ParkingLot } from "../../usecases/ports/delivery.js";
+import type { Clock, Logger } from "../../usecases/ports/runtime.js";
+import { settle } from "./message-handlers.js";
+import type { Verdict } from "./message-handlers.js";
+
+/** What is read from one stream of another service. */
+export interface ConsumerSpec {
+  /** Names the inbox entries and parked messages, whose sequence numbers are only unique within a stream. */
+  name: string;
+  stream: string;
+  filterSubjects: string[];
+}
+
+export const TENANTS_CONSUMER: ConsumerSpec = { name: "tenants", stream: "TENANTS", filterSubjects: ["chance.tenants.TenantCreated.*"] };
+
+/** Every type: the event log keeps what this version does not project too. */
+export const MARKETS_CONSUMER: ConsumerSpec = { name: "markets", stream: "MARKETS", filterSubjects: ["chance.markets.>"] };
+
+export const TRADING_CONSUMER: ConsumerSpec = { name: "trading", stream: "TRADING", filterSubjects: ["chance.trading.TradeExecuted.*"] };
+
+/** The broker keeps the position of each consumer under this name; all replicas share it and split the messages. */
+const DURABLE_NAME = "market-data";
+/** Events may be applied in any order, so several can be out at once. */
+const MAX_ACK_PENDING = 10;
+const CONNECT_TIMEOUT_MS = 5000;
+
+export interface JetStreamConsumerOptions {
+  url: string;
+  spec: ConsumerSpec;
+  /** Judges one message body. */
+  handle: (data: Uint8Array) => Promise<Verdict>;
+  parking: ParkingLot;
+  clock: Clock;
+  logger: Logger;
+  /** Default 20. */
+  parkAfter?: number;
+  /** How long the broker waits for an acknowledgement before it delivers again. Default 30 s. */
+  ackWaitMs?: number;
+  /** Delay before a failed message comes again. Default 5 s. */
+  retryDelayMs?: number;
+  /** Wait before setting up again after a failure, or while the stream does not exist. Default 5 s. */
+  reconnectDelayMs?: number;
+}
+
+const apiCodeOf = (error: unknown): number | null => (error instanceof JetStreamApiError ? error.apiError().err_code : null);
+
+/**
+ * A durable pull consumer (ADR-053), created or brought to these settings on every connect. It starts at the oldest
+ * message the stream still holds, and the broker never drops one.
+ *
+ * The service serves without it: a broker that is down or a stream that does not exist yet (its publisher may start
+ * later) is logged and tried again. Messages are pulled and handled one at a time, so none waits in the client while
+ * its ack wait runs out. stop() finishes the message in hand.
+ */
+export class JetStreamConsumer {
+  private connection: NatsConnection | null = null;
+  private running: Promise<void> | null = null;
+  private stopping = false;
+  private messages: ConsumerMessages | null = null;
+  private wake: (() => void) | null = null;
+
+  constructor(private readonly options: JetStreamConsumerOptions) {}
+
+  /** Returns at once and never throws. */
+  start(): void {
+    if (this.running !== null) return;
+    this.stopping = false;
+    this.running = this.run();
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true;
+    this.wake?.();
+    this.messages?.stop();
+    await this.running;
+    this.running = null;
+    const { connection } = this;
+    this.connection = null;
+    if (connection !== null && !connection.isClosed()) await connection.drain().catch(() => undefined);
+  }
+
+  private async run(): Promise<void> {
+    const { logger, spec } = this.options;
+    const fields = { consumer: spec.name, stream: spec.stream };
+    while (!this.stopping) {
+      try {
+        await this.consume();
+      } catch (error) {
+        const missing = apiCodeOf(error) === JetStreamApiCodes.StreamNotFound;
+        const what = missing ? `The ${spec.stream} stream does not exist yet` : `The ${spec.stream} consumer failed`;
+        logger.warn({ ...fields, err: error }, `${what}; trying again`);
+      }
+      if (!this.stopping) await this.pause(this.options.reconnectDelayMs ?? 5000);
+    }
+  }
+
+  /** Sets the consumer up, then handles messages until it is stopped or the subscription ends. */
+  private async consume(): Promise<void> {
+    const { url, spec, logger } = this.options;
+    if (this.connection === null || this.connection.isClosed()) {
+      this.connection = await connect({ servers: url, name: `market-data-${spec.name}`, timeout: CONNECT_TIMEOUT_MS, maxReconnectAttempts: -1 });
+    }
+    await this.ensureConsumer(await jetstreamManager(this.connection));
+    const consumer = await jetstream(this.connection).consumers.get(spec.stream, DURABLE_NAME);
+    // Without abort_on_missing_resource a deleted consumer or stream is waited for in silence and never made again.
+    const messages = await consumer.consume({ max_messages: 1, abort_on_missing_resource: true });
+    this.messages = messages;
+    // stop() may have run during the setup, when there was nothing to stop yet.
+    if (this.stopping) messages.stop();
+    logger.info({ consumer: spec.name, stream: spec.stream }, "Consuming events");
+    try {
+      for await (const message of messages) {
+        await settle(message, await this.options.handle(message.data), {
+          consumer: spec.name,
+          parking: this.options.parking,
+          clock: this.options.clock,
+          logger,
+          parkAfter: this.options.parkAfter ?? 20,
+          retryDelayMs: this.options.retryDelayMs ?? 5000,
+        });
+      }
+    } finally {
+      this.messages = null;
+    }
+  }
+
+  private async ensureConsumer(manager: JetStreamManager): Promise<void> {
+    const { stream, filterSubjects } = this.options.spec;
+    const settings = {
+      ack_wait: nanos(this.options.ackWaitMs ?? 30_000),
+      max_ack_pending: MAX_ACK_PENDING,
+      max_deliver: -1,
+      filter_subjects: filterSubjects,
+    };
+    try {
+      await manager.consumers.info(stream, DURABLE_NAME);
+    } catch (error) {
+      if (apiCodeOf(error) !== JetStreamApiCodes.ConsumerNotFound) throw error;
+      await manager.consumers.add(stream, {
+        ...settings,
+        durable_name: DURABLE_NAME,
+        ack_policy: AckPolicy.Explicit,
+        deliver_policy: DeliverPolicy.All,
+      });
+      return;
+    }
+    await manager.consumers.update(stream, DURABLE_NAME, settings);
+  }
+
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const end = (): void => {
+        clearTimeout(timer);
+        this.wake = null;
+        resolve();
+      };
+      const timer = setTimeout(end, ms);
+      this.wake = end;
+    });
+  }
+}
