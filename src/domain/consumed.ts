@@ -24,7 +24,10 @@ export type MarketChange =
   | { kind: "opened"; version: number; at: Date; question: string; closeTime: Date; startingPriceMicro: number }
   | { kind: "closed"; version: number; at: Date }
   | { kind: "resolved"; version: number; at: Date; outcome: Outcome }
-  /** sequence: the market's trade count after this trade, 1, 2, 3 ... */
+  /**
+   * sequence: the market's trade count after this trade, 1, 2, 3 ...
+   * A sale needs nothing of its own: trading publishes it as the buy of the other side that moves the price the same.
+   */
   | { kind: "traded"; sequence: number; at: Date; yesPriceMicro: number; volumeMicro: number };
 
 export type ProjectionEvent = Envelope & { disposition: "projected"; marketId: string; change: MarketChange };

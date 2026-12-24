@@ -17,7 +17,7 @@ tests. When the publisher's repository is checked out next to this one, a test a
 | Publisher | SHA-256 of the copy |
 |---|---|
 | markets | `07753f97026950180d1d550356678ab8c8070851bebe0cf7fb42706ac8473a72` |
-| trading | `01aac4fcdd239901c10f5f986298c86f2c686668948e5fb09d006487368956fa` |
+| trading | `7ec28920953746b3042ad50fd20368a22c6cebd05698c499aff267e7f2f2f650` |
 | tenants | `d5e9d6bc9482f7ecde16c7949cef1b2572d3d6e256aa951fcf02e204e18fe33b` |
 
 Paths under `/v1` change only compatibly; a breaking change needs a new prefix. Errors are problem details (RFC 9457)

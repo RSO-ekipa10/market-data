@@ -235,6 +235,6 @@ components:
           type: integer
           minimum: 0
           maximum: 9007199254740991
-          description: Traded amount in microcredits
+          description: Traded amount in microcredits. A sale is published as the buy of the other side that it amounts to
         executedAt:
           $ref: '#/components/schemas/Instant'
