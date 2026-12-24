@@ -52,6 +52,8 @@ replicaCount: 1
 # Added to the Pod template; the pipeline puts checksum/app-env here.
 podAnnotations: {}
 
+# A rebuild of the read model runs as a second Node process inside the container, so the limit holds that process next
+# to the server; values.schema.json refuses a lower one.
 resources:
   limits: { memory: 384Mi }
   requests: { cpu: 50m, memory: 128Mi }

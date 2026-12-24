@@ -44,3 +44,14 @@ describe("chart secrets", () => {
     expect(env.propertyNames.not.enum).toContain("DATABASE_URL");
   });
 });
+
+describe("chart memory limit", () => {
+  it("leaves room for a command beside the server", () => {
+    type Schema = { properties: { resources: { properties: { limits: { properties: { memory: { pattern: string } } } } } } };
+    const { pattern } = (JSON.parse(fileText("helm/values.schema.json")) as Schema).properties.resources.properties.limits.properties.memory;
+    const allowed = new RegExp(pattern);
+
+    expect(["384Mi", "512Mi", "1024Mi", "1Gi"].map((memory) => allowed.test(memory))).toEqual([true, true, true, true]);
+    expect(["128Mi", "256Mi", "383Mi", "384M"].map((memory) => allowed.test(memory))).toEqual([false, false, false, false]);
+  });
+});

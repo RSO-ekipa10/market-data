@@ -78,4 +78,28 @@ describe("rebuilding on PostgreSQL while events arrive", () => {
     expect(reports.flatMap((report) => report.differences)).toEqual([]);
     await expectWhole(tenantId, sent);
   });
+
+  it("lets two runs delete the same retired version", async () => {
+    const { tenantId, send } = market(3);
+    await send(marketOpened());
+    for (const body of trades(1, 60, RAIN)) await send(body);
+    const tenant = (await store.findTenant(tenantId))!;
+    await tenant.transaction(async ({ versions }) => {
+      await versions.startBuild(clock.now());
+      await versions.promote(2, clock.now());
+    });
+    const before = await tenant.direct.upkeep.countRows(1);
+
+    const deleteAll = async (): Promise<number> => {
+      for (let deleted = 0; ; ) {
+        const batch = await tenant.transaction(({ upkeep }) => upkeep.deleteRetired(1, 25));
+        if (batch === 0) return deleted;
+        deleted += batch;
+      }
+    };
+    const [one, other] = await Promise.all([deleteAll(), deleteAll()]);
+
+    expect(one + other).toBe(before.points + before.summaries);
+    expect(await tenant.direct.upkeep.countRows(1)).toEqual({ points: 0, summaries: 0 });
+  });
 });

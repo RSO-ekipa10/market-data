@@ -327,7 +327,8 @@ function writerOver(ground: Ground, schema: string): ProjectionWriter {
   };
 }
 
-function upkeepOver(db: Db, schema: string): VersionUpkeep {
+function upkeepOver(ground: Ground, schema: string): VersionUpkeep {
+  const { db } = ground;
   const summaries = `${schema}.market_summaries`;
   const points = `${schema}.price_points`;
   return {
@@ -358,13 +359,16 @@ function upkeepOver(db: Db, schema: string): VersionUpkeep {
       return found.rows.map((row) => row.market_id);
     },
     async deleteRetired(version, limit) {
+      needTransaction(ground);
+      // Two at once would pick the same points, and the one that waited would go on to summaries that still have some.
+      const retired = await db.query(`SELECT 1 FROM ${schema}.projection_checkpoints WHERE version = $1 AND state = 'retired' FOR UPDATE`, [version]);
+      if (retired.rows.length === 0) return 0;
       let deleted = 0;
       for (const table of [points, summaries]) {
         const gone = await db.query(
           `DELETE FROM ${table} WHERE ctid = ANY (ARRAY(
              SELECT ctid FROM ${table}
               WHERE projection_version = $1
-                AND EXISTS (SELECT 1 FROM ${schema}.projection_checkpoints WHERE version = $1 AND state = 'retired')
               LIMIT $2))`,
           [version, limit - deleted],
         );
@@ -456,7 +460,7 @@ function tenantOver(ground: Ground, schema: string, logger: Logger, folders: Mig
     eventLog: eventLogOver(ground.db, schema),
     versions: versionsOver(ground, schema),
     writer: writerOver(ground, schema),
-    upkeep: upkeepOver(ground.db, schema),
+    upkeep: upkeepOver(ground, schema),
     queries: queriesOver(ground.db, schema),
   };
 }

@@ -169,7 +169,13 @@
           "$ref": "#/definitions/memory"
         },
         "limits": {
-          "$ref": "#/definitions/memory"
+          "allOf": [{ "$ref": "#/definitions/memory" }],
+          "properties": {
+            "memory": {
+              "pattern": "^((38[4-9]|39[0-9]|[4-9][0-9]{2}|[1-9][0-9]{3,})Mi|[1-9][0-9]*Gi)$",
+              "description": "At least 384Mi: the server and a command beside it."
+            }
+          }
         }
       }
     },
