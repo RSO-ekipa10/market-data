@@ -1,0 +1,4 @@
+# Changes the pipeline's compatibility check would refuse and that are meant, one "FINDING # REASON" per line.
+# Only the lines a pull request adds count for it.
+GET /v1/market-data/markets added the new `INVALID` enum value to the `items/items/outcome` response property for the response status `200` # markets can resolve a market as INVALID, and no client reads this service yet
+GET /v1/market-data/markets/{marketId} added the new `INVALID` enum value to the `outcome` response property for the response status `200` # markets can resolve a market as INVALID, and no client reads this service yet
