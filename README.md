@@ -12,6 +12,7 @@ publishers are independent, so their events may come in any order and more than 
 - Lists a tenant's markets with their current prices, newest first in pages, or the ones a page asks for by id.
 - Shows one market, after a given trade when the client has just made one.
 - Gives the price history of a market in buckets of 1 minute to 1 day, for a chart.
+- Answers the list, one market and the history as GraphQL queries too.
 - Rebuilds that read model from the events it has kept, while it goes on running (see
   ["Rebuilding the read model"](#rebuilding-the-read-model)).
 
@@ -26,10 +27,43 @@ The figures trail a trade by the time its event takes to arrive.
 | `GET /v1/market-data/markets` | A page of the markets, or those named in `ids` |
 | `GET /v1/market-data/markets/{marketId}` | One market |
 | `GET /v1/market-data/markets/{marketId}/history` | Its price history |
+| `POST /v1/market-data/graphql` | The same three reads as [GraphQL](#graphql) queries |
 
 A request needs a token of the identity provider. Traders and tenant admins read everything of their own tenant, also
 while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet answers
 `503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is busy.
+
+### GraphQL
+
+`POST /v1/market-data/graphql` answers the queries `markets`, `market` and `history`
+([`contracts/graphql/schema.graphql`](contracts/graphql/schema.graphql)) over the use cases of the REST routes, with the
+same tokens and tenant rule. mercurius runs them.
+
+```graphql
+{
+  markets(status: OPEN, first: 10) {
+    items { marketId question currentPriceYesMicro }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+```
+
+A failure is a GraphQL error whose `extensions` hold the `code` and `status` of the REST problem, with its other members
+(`fields`, `lastTradeSequence`, `maxPoints`, `retryAfterSeconds`). A field that fails is null and the rest of the query
+still answers, with `200`. A request that cannot run is refused with its own status and no `data`: the token checks,
+a body that is not one query (no batching), a text that does not parse (`graphql_syntax_error`) or does not fit the
+schema (`graphql_validation_failed`), and `405 method_not_allowed` for any method but `POST`. An unexpected error is
+`internal_error` with a fixed text; what happened is in the log.
+
+One request can ask for much more than a REST one, so a query is also refused, with `400`, before it runs:
+
+- **Depth** (`depth_limit_exceeded`): more than `GRAPHQL_MAX_DEPTH` levels of nested fields.
+- **Cost** (`complexity_limit_exceeded`): more than `GRAPHQL_MAX_COMPLEXITY`. Every field costs 1, a query of the root
+  costs 20 more, and what is under `items` or `buckets` costs once per row asked for (`first`, or the number of `ids`).
+- **Size** (`complexity_limit_exceeded`): more than 200 fields and fragment spreads in the document, since the work of
+  validating it grows with their square. The query text is at most 10 000 characters.
+- **Introspection** (`introspection_disabled`), unless `GRAPHQL_INTROSPECTION` is on, as it is in a local run. No IDE is
+  served anywhere.
 
 ## Units
 
@@ -162,6 +196,9 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `AUTH_TENANT_CLAIM` | `organization` | Path to the organization claim |
 | `HISTORY_MAX_POINTS` | `1000` | **runtime.** The most buckets one history request may span, 10 to 10000 |
 | `HISTORY_ENABLED` | `true` | **runtime.** `false` pauses the price history |
+| `GRAPHQL_INTROSPECTION` | `false` (`true` when `APP_ENV=local`) | Whether the GraphQL endpoint answers `__schema` and `__type` |
+| `GRAPHQL_MAX_DEPTH` | `5` | The deepest query it runs, 1 to 10 |
+| `GRAPHQL_MAX_COMPLEXITY` | `5000` | The costliest query it runs, 10 to 100000 |
 | `RUNTIME_CONFIG_FILE` | none | The file with the runtime keys; the chart sets it |
 | `RUNTIME_CONFIG_POLL_MS` | `10000` | How often it is read again, 1000 to 3600000 |
 
@@ -218,6 +255,14 @@ Without `DATABASE_URL` the data stays in memory, and a tenant is registered when
 The API checks tokens even locally: by default against a Keycloak of the identity repository on port 8081.
 [`compose.yaml`](compose.yaml) starts PostgreSQL and NATS, and its header says how to run the service with them.
 
+A local run answers introspection, so a GraphQL client can read the schema from
+`http://localhost:8080/v1/market-data/graphql`:
+
+```bash
+curl -X POST http://localhost:8080/v1/market-data/graphql -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"query": "{ markets { items { question currentPriceYesMicro } } }"}'
+```
+
 A local run without `NATS_URL` also has `POST /local/events`, which takes one CloudEvent and handles it as the consumer
 of its stream would, so the API has something to show:
 
@@ -253,14 +298,17 @@ The prod values render the NetworkPolicy too.
 | `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, rebuilding the read model, the market, list and history reads | the domain |
 | `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the runtime-file watcher, the inbox purge, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
-| `contracts` | The HTTP API (OpenAPI), the consumed events (AsyncAPI) and copies of the publishers' contracts | |
-| `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details | the domain, the use cases |
+| `contracts` | The HTTP API (OpenAPI), the GraphQL schema, the consumed events (AsyncAPI) and copies of the publishers' contracts | |
+| `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details; in `graphql`, the GraphQL endpoint with its resolvers, errors and limits | the domain, the use cases |
 | `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
 | `src/replay.ts`, `src/replay-run.ts`, `src/backfill.ts`, `src/backfill-run.ts`, `src/parked.ts`, `src/parked-run.ts`, `src/command-line.ts`, `src/command-store.ts` | The commands: entries, loops (tested without a database), arguments and exit codes, the database connection | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
 | `helm` | Chart with dev and prod values, the runtime ConfigMap and a `helm test` smoke test | |
 
 Imports point inward (ADR-001): the lint fails when an inner layer imports an outer one.
+
+`graphql` is pinned to one version: it refuses to mix copies of itself, so mercurius and this code have to load the same
+one (`vitest.config.ts` says so to the tests).
 
 ## Delivery
 
@@ -270,7 +318,7 @@ image once and pushes it to Docker Hub. The steps live in the organization's sha
 [`integration.yml`](.github/workflows/integration.yml), runs the tests against a real PostgreSQL on every pull request
 and on `main`.
 
-The image holds `dist/`, the migrations and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
+The image holds `dist/`, the migrations, `contracts/graphql` (the schema is read at start) and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
 
 The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the ConfigMaps with the environment and
@@ -290,6 +338,8 @@ The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline
   provider, and a gateway that forwards `/v1/market-data`.
 - **Backfill exports.** Needed only when this service goes live later than the streams keep their messages: the
   publishers would have to export their past events (see "State older than the streams").
+- **GraphQL.** Queries only: no mutations or subscriptions (the read model changes by events), no persisted queries and
+  no batching.
 - **Clients.** The web app does not call the API yet. Its tokens have to carry the organization and its groups.
 - **NetworkPolicy.** It takes effect only in a cluster with a network policy engine, and the labels in `networkPolicy`
   have to match the gateway's Pods and the shared PostgreSQL, NATS and identity Pods: check them against the cluster.
