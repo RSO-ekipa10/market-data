@@ -102,11 +102,13 @@ function parkingOver(db: Db): ParkingLot {
       );
       if (affected(written) === 0) throw new Error(`Another message is parked as ${message.consumer}/${message.streamSequence}`);
     },
-    async list(consumer, limit) {
+    async list(consumer, limit, after) {
       const found = await db.query<ParkedColumns>(
-        `SELECT * FROM shared.parked_events WHERE $1::text IS NULL OR consumer = $1
+        `SELECT * FROM shared.parked_events
+          WHERE ($1::text IS NULL OR consumer = $1)
+            AND ($3::timestamptz IS NULL OR (parked_at, consumer COLLATE "C", stream_sequence) > ($3, $4::text, $5::bigint))
           ORDER BY parked_at, consumer COLLATE "C", stream_sequence LIMIT $2`,
-        [consumer, limit],
+        [consumer, limit, after?.parkedAt ?? null, after?.consumer ?? null, after?.streamSequence ?? null],
       );
       return found.rows.map((row) => ({
         consumer: row.consumer, streamSequence: exact(row.stream_sequence), subject: row.subject, payload: row.payload,
