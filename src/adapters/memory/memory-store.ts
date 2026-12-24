@@ -6,7 +6,7 @@ import type { MarketSummary, PricePoint } from "../../domain/projection.js";
 import { buildStartFor } from "../../domain/rebuild.js";
 import { isStorable, parkedReason } from "../../domain/storable.js";
 import { tenantSchemaName } from "../../domain/tenant.js";
-import type { Inbox, InboxEntry, ParkedMessage, ParkingLot } from "../../usecases/ports/delivery.js";
+import type { Inbox, InboxEntry, ParkedMessage, ParkedPosition, ParkingLot } from "../../usecases/ports/delivery.js";
 import type { EventLog, LoggedEvent } from "../../usecases/ports/event-log.js";
 import type { MarketQueries, ProjectionWriter, VersionUpkeep } from "../../usecases/ports/read-model.js";
 import type { Logger } from "../../usecases/ports/runtime.js";
@@ -66,6 +66,8 @@ function register(world: World, tenantId: string): void {
 }
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const byParking = (a: ParkedPosition, b: ParkedPosition): number =>
+  a.parkedAt.getTime() - b.parkedAt.getTime() || compare(a.consumer, b.consumer) || a.streamSequence - b.streamSequence;
 const pointKey = ({ marketId, sequence }: PricePoint): string => `${marketId}/${sequence}`;
 const byTime = (a: PricePoint, b: PricePoint): number => a.at.getTime() - b.at.getTime() || a.sequence - b.sequence;
 
@@ -109,12 +111,13 @@ function serviceData({ inTransaction, run }: Access): ServiceData {
         const reason = parkedReason(message.reason);
         world.parked.set(key, { ...(parked ?? structuredClone(message)), reason, deliveries, parkedAt });
       }),
-    list: (consumer, limit) =>
+    list: (consumer, limit, after) =>
       run((world) =>
         structuredClone(
           [...world.parked.values()]
             .filter((message) => consumer === null || message.consumer === consumer)
-            .sort((a, b) => a.parkedAt.getTime() - b.parkedAt.getTime() || compare(a.consumer, b.consumer) || a.streamSequence - b.streamSequence)
+            .filter((message) => after === undefined || byParking(message, after) > 0)
+            .sort(byParking)
             .slice(0, limit),
         ),
       ),

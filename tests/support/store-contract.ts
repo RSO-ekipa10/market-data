@@ -282,6 +282,25 @@ export function describeStore(create: () => Store): void {
       expect(await parking.list(null, 100)).toContainEqual(expect.objectContaining({ consumer, streamSequence: 8 }));
     });
 
+    it("lists in pages, each following the last message of the one before", async () => {
+      const { parking } = create().direct;
+      const consumer = `c-${freshId()}`;
+      const message = { consumer, subject: "s", payload: Buffer.from("p"), reason: "r", deliveries: 1 };
+      // Two share a time, so the order among them is that of their sequence.
+      for (const [streamSequence, at] of [[3, 1], [1, 2], [2, 1], [4, 0]] as const) {
+        await parking.park({ ...message, streamSequence, parkedAt: minute(at) });
+      }
+      const pages: number[][] = [];
+      let page = await parking.list(consumer, 2);
+      while (page.length > 0) {
+        pages.push(page.map((parked) => parked.streamSequence));
+        const last = page.at(-1)!;
+        await parking.remove(consumer, last.streamSequence);
+        page = await parking.list(consumer, 2, last);
+      }
+      expect(pages).toEqual([[4, 2], [3, 1]]);
+    });
+
     it("cuts a long reason without leaving half a character, when parking and when parking again", async () => {
       const { parking } = create().direct;
       const consumer = `c-${freshId()}`;

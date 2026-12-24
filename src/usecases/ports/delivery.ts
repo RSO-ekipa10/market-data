@@ -26,13 +26,19 @@ export interface ParkedMessage {
   parkedAt: Date;
 }
 
+/** Where a parked message stands in the order of `list`. */
+export type ParkedPosition = Pick<ParkedMessage, "parkedAt" | "consumer" | "streamSequence">;
+
 export interface ParkingLot {
   /**
    * Parking a message again updates the reason, the count and the time. Another payload under the same key is refused: a
    * stream that was created again numbers its messages from 1.
    */
   park(message: ParkedMessage): Promise<void>;
-  /** Oldest first; of every consumer when `consumer` is null. */
-  list(consumer: string | null, limit: number): Promise<ParkedMessage[]>;
+  /**
+   * Oldest first; of every consumer when `consumer` is null. With `after`, a message listed before, only those that
+   * follow it, so that a long lot can be read in pages.
+   */
+  list(consumer: string | null, limit: number, after?: ParkedPosition): Promise<ParkedMessage[]>;
   remove(consumer: string, streamSequence: number): Promise<void>;
 }
