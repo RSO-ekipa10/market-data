@@ -26,11 +26,14 @@ describe("a command", () => {
   });
 });
 
-describe.skipIf(!existsSync(dist("replay")))("the built commands (after npm run build)", () => {
+describe.skipIf(!["replay", "backfill"].every((command) => existsSync(dist(command))))("the built commands (after npm run build)", () => {
   const start = (command: string, args: string[]) =>
     spawnSync(process.execPath, [dist(command), ...args], { encoding: "utf8", env: { ...process.env, DATABASE_URL: "" } });
 
-  it.each([["replay", "--nope"]])("%s %s exits 64 with its usage line", (command, ...args) => {
+  it.each([
+    ["replay", "--nope"],
+    ["backfill"],
+  ])("%s %s exits 64 with its usage line", (command, ...args) => {
     const { status, stderr } = start(command, args);
     expect([status, stderr.includes(`Usage: ${command}`)]).toEqual([EXIT_USAGE, true]);
   });
