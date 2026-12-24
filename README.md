@@ -12,6 +12,8 @@ publishers are independent, so their events may come in any order and more than 
 - Lists a tenant's markets with their current prices, newest first in pages, or the ones a page asks for by id.
 - Shows one market, after a given trade when the client has just made one.
 - Gives the price history of a market in buckets of 1 minute to 1 day, for a chart.
+- Rebuilds that read model from the events it has kept, while it goes on running (see
+  ["Rebuilding the read model"](#rebuilding-the-read-model)).
 
 The figures trail a trade by the time its event takes to arrive.
 
@@ -77,6 +79,42 @@ tests. The schema `shared` holds the tenant registry, the inbox of processed eve
 The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every tenant schema. An applied file never
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
 for longer.
+
+## Rebuilding the read model
+
+`replay` projects a tenant's `consumed_events` into a new version of the read model, next to the one that is read. It is
+how a change to the projection rules, or an event that an older version could not read, reaches the stored data.
+
+1. It builds version N+1 in batches. A batch holds off the tenant's live events while it runs, so it is at most
+   `--batch-size` events or about a second long. Events that arrive meanwhile are written to both versions.
+2. It compares the two versions, market by market. Live events wait for as long as this takes.
+3. One transaction switches every read to the new version. No read ever sees half of one.
+4. It deletes the old version's rows, unless the two differed: the old ones then stay to be compared until the next run.
+
+A run that is stopped continues from its last batch when started again. A logged event that a projection needs but this
+version cannot read holds the switch (`"outcome":"held"`): fix the reader and run it again, which reads the log from the
+start, or pass `--allow-unreadable` to switch without those events.
+
+## Commands
+
+A command needs the built code (`npm run build`) and `DATABASE_URL`. It reports on stdout, one JSON line per tenant, and
+logs warnings to stderr. It exits with `64` and a usage line for a wrong command line, and with `1` when something
+failed.
+
+```bash
+npm run replay -- [--tenant <tenantId>] [--batch-size <1-1000>] [--keep-old] [--allow-unreadable] [--status]
+```
+
+- `replay` covers every registered tenant, or the one named. `--keep-old` keeps the rows of the old version.
+  `--status` only prints the versions and their row counts. It exits with `2` when nothing failed but a tenant is held.
+
+In a cluster a command runs inside the service's Pod, as a second Node process that shares the container's memory limit,
+so cap its heap:
+
+```bash
+kubectl exec deploy/market-data -- node --max-old-space-size=96 dist/replay.js
+kubectl exec deploy/market-data -- node dist/replay.js --status
+```
 
 ## Configuration
 
@@ -152,7 +190,7 @@ curl -i http://localhost:8080/health/live
 ```
 
 Without `DATABASE_URL` the data stays in memory, and a tenant is registered when it is first asked for. Without
-`NATS_URL` nothing is consumed.
+`NATS_URL` nothing is consumed. The commands above need a database, so not this mode.
 
 The API checks tokens even locally: by default against a Keycloak of the identity repository on port 8081.
 [`compose.yaml`](compose.yaml) starts PostgreSQL and NATS, and its header says how to run the service with them.
@@ -188,12 +226,13 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | Folder | Holds | May import |
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
-| `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, the market, list and history reads | the domain |
+| `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, rebuilding the read model, the market, list and history reads | the domain |
 | `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the runtime-file watcher, the inbox purge, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The HTTP API (OpenAPI), the consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details | the domain, the use cases |
 | `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
+| `src/replay.ts`, `src/replay-run.ts`, `src/command-line.ts`, `src/command-store.ts` | The command: its entry, its loop (tested without a database), arguments and exit codes, its database connection | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
 | `helm` | Chart with dev and prod values, the runtime ConfigMap and a `helm test` smoke test | |
 

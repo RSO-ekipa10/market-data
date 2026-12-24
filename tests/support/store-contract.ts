@@ -237,16 +237,16 @@ export function describeStore(create: () => Store): void {
     it("deletes the rows of a retired version in batches, and of no other", async () => {
       const tenant = await tenantStore();
       await applyAll(tenant);
-      const { upkeep } = tenant.direct;
-      expect(await upkeep.deleteRetired(1, 100)).toBe(0);
+      const deleteRetired = (limit: number) => tenant.transaction((r) => r.upkeep.deleteRetired(1, limit));
+      expect(await deleteRetired(100)).toBe(0);
       await tenant.transaction(async (r) => {
         await r.versions.startBuild(minute(1));
         await r.versions.promote(2, minute(1));
       });
       const rows = expected.summaries.size + expected.points.size;
-      expect(await upkeep.deleteRetired(1, rows - 1)).toBe(rows - 1);
-      expect(await upkeep.countRows(1)).toEqual({ summaries: 1, points: 0 });
-      expect(await upkeep.deleteRetired(1, 100)).toBe(1);
+      expect(await deleteRetired(rows - 1)).toBe(rows - 1);
+      expect(await tenant.direct.upkeep.countRows(1)).toEqual({ summaries: 1, points: 0 });
+      expect(await deleteRetired(100)).toBe(1);
     });
   });
 

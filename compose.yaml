@@ -6,6 +6,8 @@
 #   docker compose --profile app up --build      (the API then answers on port 8083)
 # Tokens are checked against a Keycloak of the identity repository on port 8081 of the host. The other services' stacks
 # use the same ports for PostgreSQL and NATS, so run one at a time.
+# The read model is rebuilt against this database with "node dist/replay.js" (README, "Rebuilding the read model"):
+#   docker compose --profile app exec market-data node dist/replay.js
 # With a database a tenant exists only once its TenantCreated or a market event has arrived, so publish to the same NATS.
 name: chance-market-data
 

@@ -18,7 +18,7 @@ export interface VersionUpkeep {
   countRows(version: number): Promise<{ summaries: number; points: number }>;
   /** The ids of markets whose summary or points differ between two versions, sorted. */
   differingMarkets(a: number, b: number, limit: number): Promise<string[]>;
-  /** Removes up to `limit` rows of a retired version, points first; returns how many. */
+  /** Removes up to `limit` rows of a retired version, points first; returns how many. Only in a transaction: callers take turns. */
   deleteRetired(version: number, limit: number): Promise<number>;
 }
 

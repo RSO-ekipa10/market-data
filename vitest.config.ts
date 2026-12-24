@@ -14,10 +14,11 @@ export default defineConfig({
       reportsDirectory: "coverage",
       reporter: ["text", "lcov", "json-summary"],
       include: ["src/**/*.ts"],
-      // main.ts, the PostgreSQL adapter and the JetStream consumer need real infrastructure to run (npm run
+      // main.ts and the command's entry file, the PostgreSQL adapter and the JetStream consumer need real infrastructure to run (npm run
       // test:integration covers the two adapters; what the consumer does with a message is in message-handlers.ts);
-      // the ports hold interfaces only, so there is nothing to measure.
-      exclude: ["src/main.ts", "src/usecases/ports/**", "src/adapters/postgres/**", "src/adapters/nats/jetstream-consumer.ts"],
+      // the ports hold interfaces only, so there is nothing to measure. command-store.ts only connects the commands to
+      // the database.
+      exclude: ["src/main.ts", "src/replay.ts", "src/command-store.ts", "src/usecases/ports/**", "src/adapters/postgres/**", "src/adapters/nats/jetstream-consumer.ts"],
       thresholds: { statements: 80, functions: 80, lines: 80 },
     },
   },
