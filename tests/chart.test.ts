@@ -23,6 +23,15 @@ describe("chart image reference", () => {
   });
 });
 
+describe("chart runtime file", () => {
+  it("is mounted as a directory and left out of the checksum that restarts the Pods", () => {
+    const helpers = fileText("helm/templates/_helpers.tpl");
+    expect(helpers).toContain('{name: runtime, mountPath: {{ include "market-data.runtimeDir" . }}, readOnly: true}');
+    expect(helpers).not.toContain("subPath:");
+    expect(helpers).not.toContain("runtime-configmap.yaml");
+  });
+});
+
 describe("chart secrets", () => {
   it("takes them from the Secret that existingSecret names", () => {
     expect(fileText("helm/templates/_helpers.tpl")).toContain("- secretRef: {name: {{ .Values.existingSecret }}, optional: true}");

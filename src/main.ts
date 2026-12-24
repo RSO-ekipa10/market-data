@@ -7,8 +7,9 @@ import type { JetStreamConsumerOptions } from "./adapters/nats/jetstream-consume
 import { handleMarketMessage, handleTenantMessage } from "./adapters/nats/message-handlers.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { RuntimeConfig } from "./adapters/runtime-config.js";
 import { systemClock } from "./adapters/system.js";
-import { ConfigError, loadConfig } from "./config.js";
+import { ConfigError, loadConfig, runtimeKeysInEnv } from "./config.js";
 import type { Config } from "./config.js";
 import { createLogger } from "./logger.js";
 import { createShutdown, registerShutdownSignals } from "./shutdown.js";
@@ -80,6 +81,18 @@ async function start(): Promise<void> {
   const logger = createLogger(config.logLevel);
   logger.info({ appEnv: config.appEnv }, "Starting market-data");
 
+  const runtime = new RuntimeConfig({
+    file: config.runtimeConfigFile,
+    pollMs: config.runtimeConfigPollMs,
+    startup: { logLevel: config.logLevel, history: config.history },
+    envKeys: runtimeKeysInEnv(process.env),
+    apply: ({ logLevel }) => {
+      logger.level = logLevel;
+    },
+    logger,
+  });
+  await runtime.start();
+
   const pool = config.databaseUrl === null ? null : createPool(config.databaseUrl, config.databasePoolMax, logger);
   let store: Store;
   if (pool === null) {
@@ -109,7 +122,7 @@ async function start(): Promise<void> {
     useCases: {
       listMarkets: new ListMarkets(store),
       getMarket: new GetMarket(store),
-      getHistory: new GetHistory({ store, clock: systemClock, rules: () => config.history }),
+      getHistory: new GetHistory({ store, clock: systemClock, rules: () => runtime.settings.history }),
     },
   });
   await app.listen({ host: "0.0.0.0", port: config.port });
@@ -131,7 +144,7 @@ async function start(): Promise<void> {
         await Promise.all(consumers.map((consumer) => consumer.stop()));
       },
       stopMaintenance: () => inboxPurge.stop(),
-      stopRuntimeConfig: nothingToStop,
+      stopRuntimeConfig: () => runtime.stop(),
       closeEvents: nothingToStop,
       closeDatabase: async () => {
         await pool?.end();

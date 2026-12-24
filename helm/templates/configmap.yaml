@@ -6,6 +6,7 @@ metadata:
     {{- include "market-data.labels" . | nindent 4 }}
 data:
   PORT: {{ quote .Values.service.port }}
+  RUNTIME_CONFIG_FILE: {{ include "market-data.runtimeDir" . }}/runtime.env
   {{- range $name, $setting := .Values.env }}
   {{ $name }}: {{ quote $setting }}
   {{- end }}

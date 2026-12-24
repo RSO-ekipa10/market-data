@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, LOCAL_AUTH, MAX_SHUTDOWN_DELAY_MS, loadConfig } from "../src/config.js";
+import { ConfigError, LOCAL_AUTH, MAX_SHUTDOWN_DELAY_MS, loadConfig, runtimeKeysInEnv } from "../src/config.js";
 
 function problemsOf(env: NodeJS.ProcessEnv): string[] {
   try {
@@ -43,10 +43,21 @@ describe("loadConfig", () => {
 
   it("reports a bad token or history setting", () => {
     expect(problemsOf({ ...PRODUCTION, AUTH_JWKS_URL: "identity:8080", HISTORY_MAX_POINTS: "9", HISTORY_ENABLED: "no" })).toEqual([
-      "AUTH_JWKS_URL must be a URL that starts with http:// or https://",
       "HISTORY_MAX_POINTS must be an integer from 10 to 10000",
       "HISTORY_ENABLED must be true or false",
+      "AUTH_JWKS_URL must be a URL that starts with http:// or https://",
     ]);
+  });
+
+  it("reads where the runtime file is and how often to read it", () => {
+    expect(loadConfig(PRODUCTION)).toMatchObject({ runtimeConfigFile: null, runtimeConfigPollMs: 10_000 });
+    const env = { ...PRODUCTION, RUNTIME_CONFIG_FILE: "/etc/market-data/runtime/runtime.env", RUNTIME_CONFIG_POLL_MS: "1000" };
+    expect(loadConfig(env)).toMatchObject({ runtimeConfigFile: env.RUNTIME_CONFIG_FILE, runtimeConfigPollMs: 1000 });
+    expect(problemsOf({ ...PRODUCTION, RUNTIME_CONFIG_POLL_MS: "999" })).toEqual(["RUNTIME_CONFIG_POLL_MS must be an integer from 1000 to 3600000"]);
+  });
+
+  it("names the runtime keys that the environment sets", () => {
+    expect(runtimeKeysInEnv({ ...PRODUCTION, LOG_LEVEL: "debug", HISTORY_ENABLED: " " })).toEqual(["LOG_LEVEL"]);
   });
 
   it("treats blank values as not set", () => {

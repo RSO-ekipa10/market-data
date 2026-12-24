@@ -3,6 +3,15 @@
 {{- trimSuffix "-" (trunc 63 .Release.Name) -}}
 {{- end -}}
 
+{{/* The ConfigMap with the runtime file, and the directory the Pods mount it as. */}}
+{{- define "market-data.runtimeName" -}}
+{{- printf "%s-runtime" (trimSuffix "-" (trunc 55 .Release.Name)) -}}
+{{- end -}}
+
+{{- define "market-data.runtimeDir" -}}
+/etc/market-data/runtime
+{{- end -}}
+
 {{/* Labels that the Deployment and Service select Pods by. Selectors are immutable: do not change these after the first install. */}}
 {{- define "market-data.selectorLabels" -}}
 app.kubernetes.io/name: {{ .Chart.Name }}
@@ -67,6 +76,8 @@ securityContext:
   {{- include "market-data.containerSecurityContext" . | nindent 2 }}
 volumeMounts:
   - {name: tmp, mountPath: /tmp}
+  # The directory and not a subPath, which would never show an update.
+  - {name: runtime, mountPath: {{ include "market-data.runtimeDir" . }}, readOnly: true}
 {{- end -}}
 
 {{/* Pod template annotations: the checksum of the ConfigMap, then whatever the values add. */}}
