@@ -91,3 +91,21 @@ describe("loadConfig", () => {
     expect(problemsOf({ ...PRODUCTION, DATABASE_URL: value })).toEqual(["DATABASE_URL must be a URL that starts with postgres:// or postgresql://"]);
   });
 });
+
+describe("GraphQL settings", () => {
+  it("keeps introspection to a local run unless told otherwise", () => {
+    expect(loadConfig(PRODUCTION).graphql).toEqual({ introspection: false, maxDepth: 5, maxComplexity: 5000 });
+    expect(loadConfig({ APP_ENV: "local" }).graphql.introspection).toBe(true);
+    expect(loadConfig({ APP_ENV: "local", GRAPHQL_INTROSPECTION: "false" }).graphql.introspection).toBe(false);
+  });
+
+  it("reads the limits and refuses values out of range", () => {
+    const env = { ...PRODUCTION, GRAPHQL_INTROSPECTION: "true", GRAPHQL_MAX_DEPTH: "10", GRAPHQL_MAX_COMPLEXITY: "10" };
+    expect(loadConfig(env).graphql).toEqual({ introspection: true, maxDepth: 10, maxComplexity: 10 });
+    expect(problemsOf({ ...PRODUCTION, GRAPHQL_INTROSPECTION: "1", GRAPHQL_MAX_DEPTH: "11", GRAPHQL_MAX_COMPLEXITY: "9" })).toEqual([
+      "GRAPHQL_INTROSPECTION must be true or false",
+      "GRAPHQL_MAX_DEPTH must be an integer from 1 to 10",
+      "GRAPHQL_MAX_COMPLEXITY must be an integer from 10 to 100000",
+    ]);
+  });
+});

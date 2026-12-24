@@ -7,6 +7,8 @@ info:
     market for a chart. The answers are built from the events of markets and trading, so they trail a trade by a moment.
     A client that has just traded can name its trade with `afterSequence` and gets an answer only once it is included.
 
+    - The same three reads are queries of `POST /v1/market-data/graphql`, with the same tokens and error codes. That
+      endpoint's contract is `graphql/schema.graphql`.
     - A token is a JWT of the identity provider with `exp`. The tenant is the one alias of its `organization` claim,
       a UUID, and the role is the group there, `/trader` or `/tenant-admin`; both read everything of their tenant.
       A token of two organizations answers `401`. A `platform-admin`, or a token without a tenant or without a tenant

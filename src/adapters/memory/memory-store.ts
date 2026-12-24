@@ -8,7 +8,7 @@ import { isStorable, parkedReason } from "../../domain/storable.js";
 import { tenantSchemaName } from "../../domain/tenant.js";
 import type { Inbox, InboxEntry, ParkedMessage, ParkedPosition, ParkingLot } from "../../usecases/ports/delivery.js";
 import type { EventLog, LoggedEvent } from "../../usecases/ports/event-log.js";
-import type { MarketQueries, ProjectionWriter, VersionUpkeep } from "../../usecases/ports/read-model.js";
+import type { MarketQueries, PriceSlice, ProjectionWriter, VersionUpkeep } from "../../usecases/ports/read-model.js";
 import type { Logger } from "../../usecases/ports/runtime.js";
 import type { ServiceData, Store, TenantData, TenantDirectory, TenantStore } from "../../usecases/ports/store.js";
 import type { VersionRecord, VersionRegistry } from "../../usecases/ports/versions.js";
@@ -276,21 +276,20 @@ function tenantData(tenantId: string, access: Access): TenantData {
         return [...summaries.values()].filter((summary) => wanted.has(summary.marketId) && isListed(summary));
       }),
     hasPoint: (marketId, sequence) => read((version) => pointsOf(version, marketId).some((point) => point.sequence === sequence)),
-    candles: (marketId, { interval, from, to, limit }) =>
-      read((version) =>
-        toCandles(
-          pointsOf(version, marketId).filter(({ at }) => at >= from && at < to),
-          interval,
-        ).slice(0, limit),
-      ),
-    lastPointBefore: (marketId, before) =>
-      read(
-        (version) =>
-          pointsOf(version, marketId)
-            .filter(({ at }) => at < before)
-            .sort(byTime)
-            .at(-1) ?? null,
-      ),
+    priceSlices: (starts, { interval, to, limit }) =>
+      read((version) => {
+        const slice = (marketId: string, from: Date): PriceSlice => {
+          const points = pointsOf(version, marketId);
+          return {
+            previousCloseYesMicro: points.filter(({ at }) => at < from).sort(byTime).at(-1)?.yesPriceMicro ?? null,
+            candles: toCandles(
+              points.filter(({ at }) => at >= from && at < to),
+              interval,
+            ).slice(0, limit),
+          };
+        };
+        return new Map([...starts].map(([marketId, from]) => [marketId, slice(marketId, from)]));
+      }),
   };
 
   return { ...serviceData(access), eventLog, versions, writer, upkeep, queries };

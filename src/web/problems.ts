@@ -3,7 +3,8 @@ import type { FastifyError, FastifyInstance, FastifyReply as Reply, FastifyReque
 import { Unavailable, UseCaseError, ValidationFailed } from "../usecases/errors.js";
 import type { FieldError, UseCaseErrorKind } from "../usecases/errors.js";
 
-// Errors become HTTP answers in this file only, as RFC 9457 problem details.
+// Errors become HTTP answers in this file only, as RFC 9457 problem details. The GraphQL endpoint takes the code and
+// status of an error from describeError and answers in GraphQL's own shape (graphql/errors.ts).
 export const PROBLEM_CONTENT_TYPE = "application/problem+json";
 
 /** API routes live under the gateway prefix /v1; the health probes do not. */

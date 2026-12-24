@@ -12,13 +12,13 @@ import { schemas } from "../schemas.js";
 export interface ReadUseCases {
   listMarkets: Pick<ListMarkets, "list">;
   getMarket: Pick<GetMarket, "get">;
-  getHistory: Pick<GetHistory, "get">;
+  getHistory: Pick<GetHistory, "get" | "getSeveral">;
 }
 
 const isoOrNull = (time: Date | null | undefined): string | null => time?.toISOString() ?? null;
 
 /** `Market` of contracts/openapi.yaml. */
-function marketBody(market: ListedMarket) {
+export function marketBody(market: ListedMarket) {
   const { opening, lastTrade, resolution } = market;
   return {
     marketId: market.marketId,
@@ -43,7 +43,7 @@ function marketBody(market: ListedMarket) {
 const bucketBody = ({ start, ...candle }: Candle) => ({ start: start.toISOString(), ...candle });
 
 /** `History` of contracts/openapi.yaml. */
-function historyBody({ candles, from, to, ...page }: HistoryPage) {
+export function historyBody({ candles, from, to, ...page }: HistoryPage) {
   return { ...page, from: from.toISOString(), to: to.toISOString(), buckets: candles.map(bucketBody) };
 }
 

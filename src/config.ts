@@ -1,4 +1,4 @@
-import type { HistoryRules } from "./usecases/ports/runtime.js";
+import type { GraphqlSettings, HistoryRules } from "./usecases/ports/runtime.js";
 
 // Startup configuration from environment variables. Every invalid setting is collected and reported together; the
 // message names the variable, never its value.
@@ -25,6 +25,11 @@ const DEFAULTS: RuntimeSettings = { logLevel: "info", history: { maxBuckets: 100
 
 /** The bounds of HISTORY_MAX_POINTS. */
 const HISTORY_POINTS = { min: 10, max: 10_000 };
+
+/** A query deeper or dearer than these is refused (src/web/graphql/limits.ts). */
+export const DEFAULT_GRAPHQL_LIMITS = { maxDepth: 5, maxComplexity: 5000 };
+const GRAPHQL_DEPTH = { min: 1, max: 10 };
+const GRAPHQL_COMPLEXITY = { min: 10, max: 100_000 };
 
 /** What a local run checks tokens against when nothing else is set: a Keycloak of the identity repository. */
 export const LOCAL_AUTH = {
@@ -62,6 +67,7 @@ export interface Config {
   runtimeConfigPollMs: number;
   auth: AuthSettings;
   history: HistoryRules;
+  graphql: GraphqlSettings;
 }
 
 export class ConfigError extends Error {
@@ -173,11 +179,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   const auth = readAuth(reader, isLocal);
+  const graphql = {
+    // A local run lets tools read the schema from the service.
+    introspection: reader.boolean("GRAPHQL_INTROSPECTION", isLocal),
+    maxDepth: reader.int("GRAPHQL_MAX_DEPTH", DEFAULT_GRAPHQL_LIMITS.maxDepth, GRAPHQL_DEPTH),
+    maxComplexity: reader.int("GRAPHQL_MAX_COMPLEXITY", DEFAULT_GRAPHQL_LIMITS.maxComplexity, GRAPHQL_COMPLEXITY),
+  };
   const runtimeConfigFile = reader.string("RUNTIME_CONFIG_FILE") ?? null;
   const runtimeConfigPollMs = reader.int("RUNTIME_CONFIG_POLL_MS", 10_000, { min: 1000, max: 3_600_000 });
 
   if (reader.problems.length > 0) throw new ConfigError(reader.problems);
-  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, runtimeConfigFile, runtimeConfigPollMs, auth, history };
+  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, runtimeConfigFile, runtimeConfigPollMs, auth, history, graphql };
 }
 
 /** The runtime keys that the environment sets. */
