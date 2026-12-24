@@ -132,10 +132,10 @@ describe("the schema", () => {
     try {
       await runMigrations(empty, logger);
       await new PostgresStore(empty, logger).ensureTenant(TENANT, minute(0));
-      const folders = await withExtraMigration("002_half.sql", "CREATE TABLE half (id int);\nSELECT 1 / 0;");
+      const folders = await withExtraMigration("003_half.sql", "CREATE TABLE half (id int);\nSELECT 1 / 0;");
       await expect(runMigrations(empty, logger, folders)).rejects.toThrow("division by zero");
       expect((await empty.query(`SELECT to_regclass('${SCHEMA}.half') AS t`)).rows).toEqual([{ t: null }]);
-      expect((await empty.query(`SELECT version FROM ${SCHEMA}.schema_migrations`)).rows).toEqual([{ version: "001_init.sql" }]);
+      expect((await empty.query(`SELECT version FROM ${SCHEMA}.schema_migrations ORDER BY version`)).rows).toEqual([{ version: "001_init.sql" }, { version: "002_invalid_outcome.sql" }]);
     } finally {
       await empty.end();
     }
@@ -162,6 +162,7 @@ describe("the schema", () => {
       [`${checkpoints} (3, 'building', now(), NULL)`, { constraint: "projection_checkpoints_one_building" }],
       [`UPDATE ${summaries} SET status = 'open'`, { code: "23514" }],
       [`UPDATE ${summaries} SET status = 'resolved', market_version = 1`, { code: "23514" }],
+      [`UPDATE ${summaries} SET status = 'resolved', market_version = 1, outcome = 'MAYBE', resolved_at = now()`, { constraint: "market_summaries_outcome_values" }],
       [`UPDATE ${summaries} SET question = 'Rain?'`, { code: "23514" }],
       [`UPDATE ${summaries} SET trade_count = 1`, { code: "23514" }],
       [`${points} (1, '${RAIN}', 0, now(), 500000, 1)`, { code: "23514" }],
@@ -186,7 +187,7 @@ describe("the schema", () => {
 
   it("gives up on a table lock instead of queueing everyone behind the migration", async () => {
     await store.ensureTenant(TENANT, minute(0));
-    const folders = await withExtraMigration("002_note.sql", "ALTER TABLE market_summaries ADD COLUMN note text;");
+    const folders = await withExtraMigration("003_note.sql", "ALTER TABLE market_summaries ADD COLUMN note text;");
     const reader = await pool.connect();
     try {
       await reader.query("BEGIN");
@@ -197,13 +198,13 @@ describe("the schema", () => {
       reader.release();
     }
     const report = await runMigrations(pool, logger, folders);
-    expect(report.tenants[SCHEMA]).toEqual(["002_note.sql"]);
+    expect(report.tenants[SCHEMA]).toEqual(["003_note.sql"]);
   });
 
   it("answers that a tenant is not ready while its upgrade cannot get a table lock, and upgrades it later", async () => {
     const id = "00000000-0000-7000-8000-000000000003";
     await store.ensureTenant(id, minute(0));
-    const folders = await withExtraMigration("004_label.sql", "ALTER TABLE market_summaries ADD COLUMN label text;");
+    const folders = await withExtraMigration("005_label.sql", "ALTER TABLE market_summaries ADD COLUMN label text;");
     const newer = new PostgresStore(pool, logger, folders);
     const reader = await pool.connect();
     try {
@@ -220,7 +221,7 @@ describe("the schema", () => {
   it("brings a tenant that an older version provisioned up to date on first use", async () => {
     const id = "00000000-0000-7000-8000-000000000002";
     await store.ensureTenant(id, minute(0));
-    const folders = await withExtraMigration("003_other.sql", "CREATE TABLE other (id int);");
+    const folders = await withExtraMigration("004_other.sql", "CREATE TABLE other (id int);");
     const newer = new PostgresStore(pool, logger, folders);
     const tenant = await newer.findTenant(id);
     await tenant!.transaction(({ writer }) => applyToVersion(writer, 1, projected(marketOpened())));

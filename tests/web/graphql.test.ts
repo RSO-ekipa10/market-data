@@ -29,6 +29,13 @@ describe("the queries", () => {
     expect(data!["market"]).toEqual({ ...market, status: "RESOLVED" });
   });
 
+  it("answer a market resolved as INVALID as REST does", async () => {
+    await h.core.receive(marketResolved({ outcome: "INVALID" }));
+    const { data } = await graphql(h, `{ market(id: "${RAIN}") { outcome currentPriceYesMicro } }`);
+    expect(data!["market"]).toEqual({ outcome: "INVALID", currentPriceYesMicro: 600_000 });
+    expect(await rest(`/markets/${RAIN}`)).toMatchObject(data!["market"] as object);
+  });
+
   it("page the markets with the cursors of REST", async () => {
     const page = `query($after: String) { markets(first: 1, after: $after) { items { marketId } pageInfo { hasNextPage endCursor } } }`;
     const first = (await graphql(h, page)).data!["markets"];

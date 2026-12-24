@@ -2,8 +2,8 @@ import { isUuid, openEnvelope } from "./envelope.js";
 import type { BrokenEnvelope, Envelope } from "./envelope.js";
 import { DomainError } from "./errors.js";
 import { isStorable } from "./storable.js";
-import { MAX_PRICE_MICRO, MIN_PRICE_MICRO, decimalPriceToMicro, isMicroQuantity, isSide, isTradePriceMicro } from "./units.js";
-import type { Side } from "./units.js";
+import { MAX_PRICE_MICRO, MIN_PRICE_MICRO, OUTCOMES, decimalPriceToMicro, isMicroQuantity, isOutcome, isTradePriceMicro } from "./units.js";
+import type { Outcome } from "./units.js";
 
 // Reading the messages of the MARKETS and TRADING streams (contracts/asyncapi.yaml). A message ends in one of three
 // ways (ADR-058):
@@ -23,7 +23,7 @@ const QUESTION_MAX_LENGTH = 200;
 export type MarketChange =
   | { kind: "opened"; version: number; at: Date; question: string; closeTime: Date; startingPriceMicro: number }
   | { kind: "closed"; version: number; at: Date }
-  | { kind: "resolved"; version: number; at: Date; outcome: Side }
+  | { kind: "resolved"; version: number; at: Date; outcome: Outcome }
   /** sequence: the market's trade count after this trade, 1, 2, 3 ... */
   | { kind: "traded"; sequence: number; at: Date; yesPriceMicro: number; volumeMicro: number };
 
@@ -92,7 +92,7 @@ const tradePrice: Rule<number> = {
 
 const volume: Rule<number> = { expects: "a non-negative safe integer", read: (value) => (isMicroQuantity(value) ? value : null) };
 
-const side: Rule<Side> = { expects: "YES or NO", read: (value) => (isSide(value) ? value : null) };
+const outcome: Rule<Outcome> = { expects: `one of ${OUTCOMES.join(", ")}`, read: (value) => (isOutcome(value) ? value : null) };
 
 class Rejected extends Error {}
 
@@ -114,7 +114,7 @@ const CHANGES: ReadonlyMap<string, (take: Take) => MarketChange> = new Map([
   [MARKET_CLOSED_TYPE, (take: Take): MarketChange => ({ kind: "closed", version: take("version", counter), at: take("closedAt", instant) })],
   [
     MARKET_RESOLVED_TYPE,
-    (take: Take): MarketChange => ({ kind: "resolved", version: take("version", counter), at: take("resolvedAt", instant), outcome: take("outcome", side) }),
+    (take: Take): MarketChange => ({ kind: "resolved", version: take("version", counter), at: take("resolvedAt", instant), outcome: take("outcome", outcome) }),
   ],
   [
     TRADE_EXECUTED_TYPE,

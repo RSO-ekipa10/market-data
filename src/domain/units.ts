@@ -24,11 +24,12 @@ export function addMicro(a: number, b: number): number {
   return Number(sum);
 }
 
-export const SIDES = ["YES", "NO"] as const;
-export type Side = (typeof SIDES)[number];
+/** How a market can be resolved. INVALID: the question cannot be answered, and trading refunds what was paid. */
+export const OUTCOMES = ["YES", "NO", "INVALID"] as const;
+export type Outcome = (typeof OUTCOMES)[number];
 
-export function isSide(value: unknown): value is Side {
-  return SIDES.some((side) => side === value);
+export function isOutcome(value: unknown): value is Outcome {
+  return OUTCOMES.some((outcome) => outcome === value);
 }
 
 /**

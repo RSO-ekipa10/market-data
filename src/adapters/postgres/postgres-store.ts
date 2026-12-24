@@ -5,7 +5,7 @@ import type { MarketStatus, MarketSummary } from "../../domain/projection.js";
 import { buildStartFor } from "../../domain/rebuild.js";
 import { parkedReason } from "../../domain/storable.js";
 import { tenantSchemaName } from "../../domain/tenant.js";
-import type { Side } from "../../domain/units.js";
+import type { Outcome } from "../../domain/units.js";
 import type { Inbox, ParkingLot } from "../../usecases/ports/delivery.js";
 import type { EventLog } from "../../usecases/ports/event-log.js";
 import type { MarketQueries, PriceSlice, ProjectionWriter, VersionUpkeep } from "../../usecases/ports/read-model.js";
@@ -247,7 +247,7 @@ function versionsOver(ground: Ground, schema: string): VersionRegistry {
 
 type SummaryColumns = {
   market_id: string; market_version: string; status: MarketStatus | null; question: string | null; close_time: Date | null;
-  starting_price_micro: number | null; opened_at: Date | null; closed_at: Date | null; outcome: Side | null; resolved_at: Date | null;
+  starting_price_micro: number | null; opened_at: Date | null; closed_at: Date | null; outcome: Outcome | null; resolved_at: Date | null;
   last_trade_sequence: string | null; last_price_micro: number | null; last_trade_at: Date | null; trade_count: string; volume_micro: string;
 };
 
