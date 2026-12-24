@@ -254,6 +254,9 @@ platform (prom-client 15).
 |---|---|---|
 | `http_requests_total` | counter | `method`, `route`, `status_code`, `tenant` |
 | `http_request_duration_seconds` | histogram, prom-client's default buckets | `method`, `route`, `status_code` |
+| `market_data_projection_events_total` | counter | `result`: `applied`, `unchanged`, `not_projected` or `duplicate` |
+| `market_data_projection_trade_sequence_gap` | histogram | none |
+| `graphql_errors_total` | counter | `code` |
 | `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` |
 | `db_pool_waiting_clients` | gauge | none |
 | `process_*`, `nodejs_*` | prom-client's default process metrics | |
@@ -265,6 +268,13 @@ platform (prom-client 15).
   organization. It is never read from a header or the body.
 - The duration histogram has no `tenant` label. A histogram is 14 series for each combination of labels, and anybody can
   create a tenant.
+- `result` says what became of a consumed market or trade event, counted after its transaction: it changed the read
+  model, it was kept but added nothing, it was kept for a later version to read, or it had been received before.
+- The sequence gap is observed for each trade that changes the read model: the trades of its market that are still
+  missing below the highest sequence seen. 0 means none, more means a trade overtook an earlier one.
+- `code` is that of an entry in the `errors` of a GraphQL answer, so an answer with two errors counts twice. Every code
+  is there at 0 from the start, so an alert sees the first `internal_error`; any other would count as `unknown`. No tenant or market id is a label of these
+  three series.
 - The two pool series are read at every scrape and exist only with a database.
 
 In the chart the port is `metrics.port`: it becomes `METRICS_PORT`, the container port `metrics` and the Pod annotations

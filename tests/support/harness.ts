@@ -1,6 +1,7 @@
 import type { OutgoingHttpHeaders } from "node:http";
 import { Writable } from "node:stream";
 import { DEFAULT_GRAPHQL_LIMITS } from "../../src/config.js";
+import { createMarketDataMetrics } from "../../src/adapters/metrics/market-data-metrics.js";
 import { createMetrics } from "../../src/adapters/metrics/metrics.js";
 import { createLogger } from "../../src/logger.js";
 import { GetHistory } from "../../src/usecases/get-history.js";
@@ -10,6 +11,7 @@ import type { GraphqlSettings, HistoryRules } from "../../src/usecases/ports/run
 import { buildApp } from "../../src/web/app.js";
 import { tenantOfRequest } from "../../src/web/auth.js";
 import type { AuthOptions } from "../../src/web/auth.js";
+import { ERROR_CODES } from "../../src/web/graphql/errors.js";
 import { createCore } from "./core.js";
 import { tenantCreated } from "./fakes.js";
 import { createIdentity } from "./tokens.js";
@@ -33,10 +35,12 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
   });
 
   const metrics = createMetrics({ tenantOf: tenantOfRequest });
+  const marketData = createMarketDataMetrics(metrics.registry, ERROR_CODES);
   const state: { draining: boolean; pingError: Error | null } = { draining: false, pingError: null };
   const app = buildApp({
     logger: createLogger(options.logLevel ?? "info", logSink),
     metrics,
+    onGraphqlError: marketData.graphqlError,
     health: {
       ping: () => (state.pingError ? Promise.reject(state.pingError) : Promise.resolve()),
       isDraining: () => state.draining,

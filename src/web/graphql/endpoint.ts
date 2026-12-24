@@ -10,6 +10,7 @@ import type { RequestHook } from "../auth.js";
 import { HttpError, describeError, notFoundHandler } from "../problems.js";
 import type { ReadUseCases } from "../routes/markets.js";
 import { entryOf, graphqlEntry, queryErrors, syntaxEntry } from "./errors.js";
+import type { ErrorEntry } from "./errors.js";
 import { limitRules, selectionLimitError } from "./limits.js";
 import { loaders, resolvers } from "./resolvers.js";
 
@@ -55,10 +56,16 @@ export function registerGraphqlEndpoint(
   useCases: ReadUseCases,
   authenticate: RequestHook,
   settings: GraphqlSettings,
+  countError: (code: string) => void,
 ): void {
   // Read now, so that a missing file stops the start.
   const schema = readFileSync(SCHEMA_FILE, "utf8");
   const hideSuggestions = !settings.introspection;
+  // The `errors` of every answer pass through here, so each entry is counted once.
+  const counted = (entries: ErrorEntry[]): ErrorEntry[] => {
+    for (const { extensions } of entries) countError(String(extensions["code"]));
+    return entries;
+  };
 
   void app.register(
     async (scope) => {
@@ -81,7 +88,7 @@ export function registerGraphqlEndpoint(
           const ran = execution.data !== undefined && execution.data !== null ? true : errors.some((error) => error.path !== undefined);
           return {
             statusCode: ran ? 200 : 400,
-            response: { data: ran ? (execution.data ?? null) : undefined, errors: errors.map((error) => graphqlEntry(error, log, hideSuggestions)) },
+            response: { data: ran ? (execution.data ?? null) : undefined, errors: counted(errors.map((error) => graphqlEntry(error, log, hideSuggestions))) },
           };
         },
       });
@@ -89,7 +96,7 @@ export function registerGraphqlEndpoint(
       scope.setErrorHandler((error: Parameters<typeof describeError>[0], request, reply) => {
         const described = describeError(error);
         if (described.unexpected) request.log.error({ err: error }, "Unhandled error");
-        return reply.code(described.status).headers(described.headers).send({ errors: [entryOf(described)] });
+        return reply.code(described.status).headers(described.headers).send({ errors: counted([entryOf(described)]) });
       });
       scope.setNotFoundHandler((request, reply) => {
         if (request.url.split("?")[0] !== GRAPHQL_PATH) return notFoundHandler(request, reply);
@@ -107,10 +114,10 @@ export function registerGraphqlEndpoint(
             document = parse(query, { maxTokens: MAX_TOKENS });
           } catch (error) {
             if (!(error instanceof GraphQLError)) throw error;
-            return reply.code(400).send({ errors: [syntaxEntry(error)] });
+            return reply.code(400).send({ errors: counted([syntaxEntry(error)]) });
           }
           const refuse = (errors: readonly GraphQLError[]) =>
-            reply.code(400).send({ errors: errors.map((error) => graphqlEntry(error, request.log, hideSuggestions)) });
+            reply.code(400).send({ errors: counted(errors.map((error) => graphqlEntry(error, request.log, hideSuggestions))) });
 
           const tooLarge = selectionLimitError(document);
           if (tooLarge) return refuse([tooLarge]);

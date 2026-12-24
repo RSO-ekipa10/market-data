@@ -42,7 +42,7 @@ function shuffled<T>(items: readonly T[], seed: number): T[] {
 }
 
 const apply = (tenant: TenantStore, event: ProjectionEvent, version = 1): Promise<boolean> =>
-  tenant.transaction(({ writer }) => applyToVersion(writer, version, event));
+  tenant.transaction(async ({ writer }) => (await applyToVersion(writer, version, event)) !== null);
 
 async function applyAll(tenant: TenantStore, all: readonly ProjectionEvent[] = events, version = 1): Promise<void> {
   for (const event of all) await apply(tenant, event, version);

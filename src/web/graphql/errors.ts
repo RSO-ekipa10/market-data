@@ -5,9 +5,27 @@ import { describeError, extensionMembers } from "../problems.js";
 import type { ErrorDescription } from "../problems.js";
 
 // Every entry of an answer's `errors` is made here, so this is the one place where a failure of the endpoint gets its
-// code. The codes of the REST API come from describeError; the endpoint adds graphql_syntax_error,
-// graphql_validation_failed, depth_limit_exceeded, complexity_limit_exceeded, introspection_disabled and
-// method_not_allowed.
+// code (ERROR_CODES). The codes of the REST API come from describeError; the endpoint adds its own.
+
+/** Every code an entry can carry: the error counter starts each at 0 and counts any other as "unknown". */
+export const ERROR_CODES = [
+  "internal_error",
+  "bad_request",
+  "validation_failed",
+  "unauthorized",
+  "forbidden",
+  "identity_provider_unavailable",
+  "method_not_allowed",
+  "not_found",
+  "updating",
+  "tenant_not_ready",
+  "history_paused",
+  "graphql_syntax_error",
+  "graphql_validation_failed",
+  "depth_limit_exceeded",
+  "complexity_limit_exceeded",
+  "introspection_disabled",
+] as const;
 
 export interface ErrorEntry {
   message: string;
