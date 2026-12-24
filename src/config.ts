@@ -15,6 +15,9 @@ export interface Config {
   port: number;
   logLevel: string;
   shutdownDelayMs: number;
+  /** Null only when isLocal: data is then kept in memory. */
+  databaseUrl: string | null;
+  databasePoolMax: number;
 }
 
 export class ConfigError extends Error {
@@ -44,6 +47,15 @@ class EnvReader {
     return fallback;
   }
 
+  /** A connection string of one of the given protocols, or null. The value holds a password, so it is never repeated. */
+  url(name: string, protocols: readonly string[]): string | null {
+    const raw = this.string(name);
+    if (raw === undefined) return null;
+    if (URL.canParse(raw) && protocols.includes(new URL(raw).protocol)) return raw;
+    this.problems.push(`${name} must be a URL that starts with ${protocols.map((protocol) => `${protocol}//`).join(" or ")}`);
+    return null;
+  }
+
   oneOf<T extends string>(name: string, options: readonly T[], fallback: T): T {
     const raw = this.string(name);
     if (raw === undefined) return fallback;
@@ -66,6 +78,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // Nothing routes traffic to a local run, so there is nobody to wait for.
   const shutdownDelayMs = reader.int("SHUTDOWN_DELAY_MS", isLocal ? 0 : 5000, { min: 0, max: MAX_SHUTDOWN_DELAY_MS });
 
+  const databaseUrl = reader.url("DATABASE_URL", ["postgres:", "postgresql:"]);
+  if (!isLocal && reader.string("DATABASE_URL") === undefined) {
+    reader.problems.push("DATABASE_URL is required (the connection string of the PostgreSQL database); only APP_ENV=local may leave it out");
+  }
+  const databasePoolMax = reader.int("DATABASE_POOL_MAX", 5, { min: 1, max: 50 });
+
   if (reader.problems.length > 0) throw new ConfigError(reader.problems);
-  return { appEnv, isLocal, port, logLevel, shutdownDelayMs };
+  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax };
 }

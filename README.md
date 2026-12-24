@@ -4,7 +4,7 @@ The read side of **Chance**, meant to serve market lists and price history per t
 
 So far the repository holds the service skeleton (typed configuration, JSON logs, graceful shutdown, problem details of
 RFC 9457, the health probes, an image and a chart) and the rules that turn the events of the other services into market
-data. Nothing reads the events yet, and no market data is served.
+data, and the store that keeps it. Nothing reads the events yet, and no market data is served.
 
 ## Units
 
@@ -14,10 +14,31 @@ As in the other services (ADR-055), every quantity is an exact integer in micro-
 trade's price is accepted as trading's contract publishes it (any integer of the range); a market's starting price,
 which markets sends as a decimal with two places, is converted exactly.
 
+An event that PostgreSQL could not store (a NUL character or half a surrogate pair anywhere in it, or nesting beyond 32
+levels) is not kept for its tenant. A time whose year in UTC is outside 0000 to 9999 makes an event unreadable.
+
+## The read model
+
+Each tenant has a PostgreSQL schema of its own, so a query cannot reach another tenant's rows. In it:
+
+- `consumed_events` holds every consumed event as it arrived, append-only and never purged. It is what a rebuild reads.
+- `market_summaries` and `price_points` are the read model, in numbered versions. `projection_checkpoints` says which
+  version is active; a rebuild fills a second one beside it and then switches (ADR-058). Every read finds the active
+  version within its one statement.
+
+`applyToVersion` is the only code that writes an event into the read model. The history is bucketed in SQL as
+`toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same tests. The schema `shared` holds
+the tenant registry, the inbox of processed events and the parked messages.
+
+The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every tenant schema. An applied file never
+changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
+for longer.
+
 ## Configuration
 
 Settings come from environment variables. The service refuses to start with a message that names every invalid
-setting, and never prints a value. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
+setting, and never prints a value. `DATABASE_URL` holds a password, so in a cluster it comes from the Secret
+`market-data-env`, never from the chart's `env`. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -25,6 +46,11 @@ setting, and never prints a value. The source of truth is [`src/config.ts`](src/
 | `PORT` | `8080` | The HTTP port: the API and the health probes (1 to 65535) |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
+| `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
+| `DATABASE_POOL_MAX` | `5` | Most connections to the database, 1 to 50 |
+
+At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
+answers `503` while the database does not respond.
 
 ## Shutdown
 
@@ -50,12 +76,15 @@ APP_ENV=local npm start
 curl -i http://localhost:8080/health/live
 ```
 
+Without `DATABASE_URL` the data stays in memory, and a tenant is registered when it is first asked for.
+
 ## Tests
 
 ```bash
 npm run lint                     # ESLint, including the layer rules below
 npm run typecheck
 npm test                         # unit and web tests; npm test -- --coverage for the coverage report (80 % threshold)
+npm run test:integration         # the migrations and the PostgreSQL store on a real server; needs Docker
 ```
 
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
@@ -66,6 +95,9 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | Folder | Holds | May import |
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
+| `src/usecases` | The ports, and applying an event to a version of the read model | the domain |
+| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the clock | the domain, the ports |
+| `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, the health routes, problem details | nothing else of the service |
 | `src/main.ts` | Composition root: configuration, logger, web application, shutdown | everything |
@@ -78,12 +110,22 @@ Imports point inward (ADR-001): the lint fails when an inner layer imports an ou
 
 Pull requests run lint, type check, tests with coverage, chart checks and an image build. A merge to `main` builds the
 image once and pushes it to Docker Hub. The steps live in the organization's shared workflow; see
-[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). A second workflow,
+[`integration.yml`](.github/workflows/integration.yml), runs the tests against a real PostgreSQL on every pull request
+and on `main`.
 
-The image holds `dist/` and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
+The image holds `dist/`, the migrations and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
 
 The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the environment ConfigMap and a
 `helm test` smoke test that asks the readiness endpoint through the Service. The pipeline passes `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
+
+The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline creates it from the repository secret
+`MARKET_DATA_ENV`.
+
+## Follow-ups
+
+- **Infrastructure.** The database and the login role `market_data`, which owns it, and the secret `MARKET_DATA_ENV`.
+- **Delivery.** The pipeline does not deploy yet (`deploy: false`); the secret has to exist before the first deploy.

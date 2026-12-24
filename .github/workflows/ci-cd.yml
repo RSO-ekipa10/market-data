@@ -43,6 +43,7 @@ jobs:
       dockerhub-username: ${{ vars.DOCKERHUB_USERNAME }}
     # Each secret by name instead of "inherit": the shared workflow receives nothing else.
     secrets:
+      app-env: ${{ secrets.MARKET_DATA_ENV }} # the Secret market-data-env, one KEY=VALUE per line
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
       azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }} # kept as secrets so the public logs mask them

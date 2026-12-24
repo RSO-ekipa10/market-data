@@ -36,6 +36,20 @@ describe("readMarketMessage", () => {
     expect(readMarketMessage(trade(data))).toMatchObject({ disposition: "stored", cause: "unreadable", marketId: RAIN });
   });
 
+  it.each([
+    ["a NUL character in a field it reads", marketOpened({ question: "Rain\u0000?" })],
+    ["half a surrogate pair in a field it does not read", marketClosed({ closedBy: "admin-\ud800" })],
+    ["a NUL character in a key", marketClosed({ "a\u0000": 1 })],
+    ["a NUL character in the envelope", { ...marketClosed(), correlationid: "\u0000" }],
+    ["100 000 nested arrays", marketClosed({ extra: JSON.parse("[".repeat(100_000) + "]".repeat(100_000)) as unknown })],
+  ])("does not keep a message with %s", (_name, message) => {
+    expect(readMarketMessage(message)).toMatchObject({ disposition: "unattributable", eventId: (message as { id: string }).id });
+  });
+
+  it.each(["0000-01-01T00:00:00+01:00", "9999-12-31T23:00:00-05:00"])("stores a time whose year in UTC leaves 0000 to 9999: %s", (executedAt) => {
+    expect(readMarketMessage(trade({ executedAt }))).toMatchObject({ disposition: "stored", cause: "unreadable" });
+  });
+
   it("reads RFC 3339 times with offsets and lower-case letters", () => {
     expect(projected(trade({ executedAt: "2028-02-29t12:00:00.5+02:00" })).change.at.toISOString()).toBe("2028-02-29T10:00:00.500Z");
     expect(projected(trade({ executedAt: "2026-11-01t10:00:00z" })).change.at).toEqual(minute(0));

@@ -1,6 +1,7 @@
 import { isUuid, openEnvelope } from "./envelope.js";
 import type { BrokenEnvelope, Envelope } from "./envelope.js";
 import { DomainError } from "./errors.js";
+import { isStorable } from "./storable.js";
 import { MAX_PRICE_MICRO, MIN_PRICE_MICRO, decimalPriceToMicro, isMicroQuantity, isSide, isTradePriceMicro } from "./units.js";
 import type { Side } from "./units.js";
 
@@ -8,7 +9,7 @@ import type { Side } from "./units.js";
 // ways (ADR-058):
 // - projected: a known type with every field it needs, turned into a change of one market;
 // - stored: the envelope is sound but this version has nothing to apply. It is kept, so that a later version can;
-// - unattributable: without a sound envelope there is no tenant to keep it for.
+// - unattributable: it cannot be kept for a tenant, because the envelope is unsound or PostgreSQL would refuse its text.
 
 export const MARKET_OPENED_TYPE = "si.chance.markets.MarketOpened.v1";
 export const MARKET_CLOSED_TYPE = "si.chance.markets.MarketClosed.v1";
@@ -64,7 +65,9 @@ const instant: Rule<Date> = {
     const midnight = new Date(`${day}T00:00:00Z`);
     if (Number.isNaN(midnight.getTime()) || !midnight.toISOString().startsWith(day)) return null;
     const time = new Date(value.toUpperCase());
-    return Number.isNaN(time.getTime()) ? null : time;
+    // An offset can carry a four-digit year past either end; NaN, for an invalid time, fails both comparisons.
+    const year = time.getUTCFullYear();
+    return year >= 0 && year <= 9999 ? time : null;
   },
 };
 
@@ -134,6 +137,9 @@ export function readMarketMessage(body: unknown): ReadResult {
   const opened = openEnvelope(body);
   if ("reason" in opened) return { disposition: "unattributable", ...opened };
   const { envelope, data, hasData, tenantConflict } = opened;
+  if (!isStorable(body)) {
+    return { disposition: "unattributable", reason: "The message holds text that cannot be stored or is nested too deeply", eventId: envelope.eventId };
+  }
   const marketId = uuid.read(data["marketId"]);
   const stored = (cause: StoredEvent["cause"], reason: string): StoredEvent => ({ ...envelope, disposition: "stored", marketId, cause, reason });
 

@@ -62,6 +62,14 @@ describe("the projection", () => {
     }
   });
 
+  it("drops the outcome when a newer status replaces the resolution, in either order", () => {
+    // markets does not reopen a resolved market; a summary with both would still break the database's constraints.
+    const later = projected(marketClosed({ version: 4 }));
+    for (const events of [[opened, resolved, later], [opened, later, resolved]]) {
+      expect(summaryOf(...events)).toMatchObject({ status: "closed", version: 4, resolution: null });
+    }
+  });
+
   it("converges when events never arrive: a gap in the trades and a missing MarketClosed", () => {
     expect(summaryOf(opened, resolved, trade(4, 610_000))).toMatchObject({ status: "resolved", closedAt: null, tradeCount: 1, lastTrade: { sequence: 4 } });
   });

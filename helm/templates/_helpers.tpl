@@ -53,12 +53,13 @@ runAsGroup: {{ .uid }}
 {{- end }}
 {{- end -}}
 
-{{/* What the service container runs with: port, environment from the ConfigMap, probes, limits, hardening, scratch space. */}}
+{{/* What the service container runs with: port, environment from the ConfigMap and the Secret, probes, limits, hardening, scratch space. */}}
 {{- define "market-data.containerRuntime" -}}
 ports:
   - {name: http, containerPort: {{ .Values.service.port }}, protocol: TCP}
 envFrom:
   - configMapRef: {name: {{ include "market-data.resourceName" . }}}
+  - secretRef: {name: {{ .Values.existingSecret }}, optional: true}
 {{- include "market-data.probes" . }}
 resources:
   {{- toYaml .Values.resources | nindent 2 }}
