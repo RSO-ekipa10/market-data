@@ -96,7 +96,7 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | Folder | Holds | May import |
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
-| `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event | the domain |
+| `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, the market, list and history reads | the domain |
 | `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the clock | the domain, the ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The consumed events (AsyncAPI) and copies of the publishers' contracts | |
