@@ -91,8 +91,11 @@ export function updateSummary(summary: MarketSummary, event: ProjectionEvent, is
   }
 }
 
+/** A summary with enough in it to be shown. */
+export type ListedMarket = MarketSummary & { status: MarketStatus; opening: NonNullable<MarketSummary["opening"]> };
+
 /** Without a status and the opening facts there is nothing to show in a list. */
-export function isListed(summary: MarketSummary): boolean {
+export function isListed(summary: MarketSummary): summary is ListedMarket {
   return summary.status !== null && summary.opening !== null;
 }
 

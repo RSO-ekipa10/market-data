@@ -10,3 +10,10 @@ export interface Logger {
 export interface Clock {
   now(): Date;
 }
+
+/** What may change about the price history while the service runs (ADR-037). */
+export interface HistoryRules {
+  /** The widest range one history request may span. */
+  maxBuckets: number;
+  enabled: boolean;
+}
