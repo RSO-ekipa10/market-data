@@ -45,6 +45,14 @@ describe("chart secrets", () => {
   });
 });
 
+describe("chart network policy", () => {
+  it("is off by default, on in production and leaves the smoke test Pod out", () => {
+    expect(fileText("helm/values.yaml")).toMatch(/^networkPolicy:\r?\n {2}enabled: false$/m);
+    expect(fileText("helm/values-prod.yaml")).toMatch(/^networkPolicy:\r?\n {2}enabled: true$/m);
+    expect(fileText("helm/templates/networkpolicy.yaml")).toContain("operator: NotIn, values: [smoke-test]");
+  });
+});
+
 describe("chart memory limit", () => {
   it("leaves room for a command beside the server", () => {
     type Schema = { properties: { resources: { properties: { limits: { properties: { memory: { pattern: string } } } } } } };

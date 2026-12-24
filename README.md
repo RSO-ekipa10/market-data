@@ -243,6 +243,7 @@ The integration tests also run two consumers on one durable and check that each 
 
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
 `helm template market-data helm -f helm/values-prod.yaml` through `kubeconform -strict`.
+The prod values render the NetworkPolicy too.
 
 ## Layout
 
@@ -273,7 +274,9 @@ The image holds `dist/`, the migrations and the production dependencies, exposes
 file system.
 
 The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080, the ConfigMaps with the environment and
-the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. The pipeline passes `image.digest`, so a
+the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. With `networkPolicy.enabled`, as in production, it also creates a
+NetworkPolicy: the port then admits only the API gateway and that smoke test, and the Pods reach only PostgreSQL, NATS,
+the identity provider and DNS. The pipeline passes `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
 
@@ -288,4 +291,6 @@ The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline
 - **Backfill exports.** Needed only when this service goes live later than the streams keep their messages: the
   publishers would have to export their past events (see "State older than the streams").
 - **Clients.** The web app does not call the API yet. Its tokens have to carry the organization and its groups.
+- **NetworkPolicy.** It takes effect only in a cluster with a network policy engine, and the labels in `networkPolicy`
+  have to match the gateway's Pods and the shared PostgreSQL, NATS and identity Pods: check them against the cluster.
 - **Delivery.** The pipeline does not deploy yet (`deploy: false`); the secret has to exist before the first deploy.
