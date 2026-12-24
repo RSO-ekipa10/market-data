@@ -113,6 +113,8 @@ npm test                         # unit and web tests; npm test -- --coverage fo
 npm run test:integration         # the PostgreSQL store and the JetStream consumer on real servers; needs Docker
 ```
 
+The integration tests also run two consumers on one durable and check that each message reaches exactly one of them.
+
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
 `helm template market-data helm -f helm/values-prod.yaml` through `kubeconform -strict`.
 

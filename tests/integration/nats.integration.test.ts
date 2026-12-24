@@ -168,6 +168,31 @@ describe("JetStreamConsumer", () => {
     await waitUntil(() => handled.length === 1);
   });
 
+  it("splits the messages between two replicas that share a durable consumer", async () => {
+    await createStream(TRADING_CONSUMER);
+    const taken: [string[], string[]] = [[], []];
+    for (const own of taken) {
+      // Slow enough that neither replica can take everything before the other has asked.
+      start(TRADING_CONSUMER, {
+        handle: async (data) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          own.push(new TextDecoder().decode(data));
+          return { kind: "ack" };
+        },
+      });
+    }
+    await waitUntil(() => core.logger.messages("info").filter((message) => message === "Consuming events").length === 2);
+
+    const sent = Array.from({ length: 50 }, (_, n) => `trade ${n}`);
+    for (const body of sent) await publish(SUBJECT, body);
+    await waitUntil(settled(TRADING_CONSUMER));
+
+    const [first, second] = taken;
+    expect([...first, ...second].sort()).toEqual([...sent].sort());
+    expect(first).not.toEqual([]);
+    expect(second).not.toEqual([]);
+  });
+
   it("builds a market whose events come before the event that creates its tenant", async () => {
     for (const spec of ALL) await createStream(spec);
     await publish(SUBJECT, JSON.stringify(tradeExecuted(1, 450_000)));
