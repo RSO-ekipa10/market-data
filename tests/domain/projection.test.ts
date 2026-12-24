@@ -34,6 +34,9 @@ describe("the projection", () => {
     expect(summaryOf(opened, closed)).toMatchObject({ version: 2, status: "closed", closedAt: minute(600) });
     expect(currentPriceYesMicro(summaryOf(opened, closed, resolved))).toBe(1_000_000);
     expect(currentPriceYesMicro(summaryOf(opened, closed, projected(marketResolved({ outcome: "NO" }))))).toBe(0);
+    const cancelled = projected(marketResolved({ outcome: "INVALID" }));
+    expect(currentPriceYesMicro(summaryOf(opened, closed, cancelled))).toBe(400_000);
+    expect(currentPriceYesMicro(summaryOf(opened, trade(1, 450_000), closed, cancelled))).toBe(450_000);
     expect([...foldEvents([opened]).points.values()]).toEqual([{ marketId: RAIN, sequence: 0, at: START, yesPriceMicro: 400_000, volumeMicro: 0 }]);
   });
 

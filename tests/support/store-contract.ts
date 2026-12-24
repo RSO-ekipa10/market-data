@@ -117,6 +117,12 @@ export function describeStore(create: () => Store): void {
       expect(await upkeep.countRows(1)).toEqual({ summaries: expected.summaries.size, points: expected.points.size });
     });
 
+    it("keeps a market resolved as INVALID", async () => {
+      const tenant = await tenantStore();
+      await applyAll(tenant, [projected(marketOpened()), projected(marketResolved({ outcome: "INVALID" }))]);
+      expect((await tenant.direct.queries.findMarket(RAIN))?.resolution?.outcome).toBe("INVALID");
+    });
+
     it("says whether an event added anything", async () => {
       const tenant = await tenantStore();
       expect([await apply(tenant, events[3]!), await apply(tenant, events[3]!)]).toEqual([true, false]);

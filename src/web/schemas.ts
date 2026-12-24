@@ -1,6 +1,6 @@
 import { INTERVALS } from "../domain/history.js";
 import { MARKET_STATUSES } from "../domain/projection.js";
-import { SIDES } from "../domain/units.js";
+import { OUTCOMES } from "../domain/units.js";
 
 // JSON schemas of the routes. They validate input and shape output; a response schema doubles as an allow-list, since
 // the serializer drops every field it does not name.
@@ -49,7 +49,7 @@ const market = object({
   openedAt: text,
   closedAt: textOrNull,
   resolvedAt: textOrNull,
-  outcome: { type: ["string", "null"], enum: [...SIDES, null] },
+  outcome: { type: ["string", "null"], enum: [...OUTCOMES, null] },
   startingPriceYesMicro: integer,
   lastPriceYesMicro: integerOrNull,
   currentPriceYesMicro: integer,

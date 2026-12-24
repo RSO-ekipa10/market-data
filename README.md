@@ -121,6 +121,9 @@ The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
 for longer.
 
+A market resolved `INVALID` was cancelled and no side won. Its `outcome` says so, and its current price stays the last
+trade's, else the starting price.
+
 ## Rebuilding the read model
 
 `replay` projects a tenant's `consumed_events` into a new version of the read model, next to the one that is read. It is
@@ -135,6 +138,9 @@ how a change to the projection rules, or an event that an older version could no
 A run that is stopped continues from its last batch when started again. A logged event that a projection needs but this
 version cannot read holds the switch (`"outcome":"held"`): fix the reader and run it again, which reads the log from the
 start, or pass `--allow-unreadable` to switch without those events.
+
+A version without the outcome `INVALID` keeps such a resolution as an event it cannot read, and its market stays closed.
+Run `replay` once after the update if one arrived before all Pods were new.
 
 ## Commands
 

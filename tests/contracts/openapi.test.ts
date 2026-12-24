@@ -3,7 +3,7 @@ import { errors } from "jose";
 import { describe, expect, it } from "vitest";
 import { INTERVALS } from "../../src/domain/history.js";
 import { MARKET_STATUSES } from "../../src/domain/projection.js";
-import { MAX_PRICE_MICRO, MIN_PRICE_MICRO, SIDES } from "../../src/domain/units.js";
+import { MAX_PRICE_MICRO, MIN_PRICE_MICRO, OUTCOMES } from "../../src/domain/units.js";
 import { answerErrors, describedBodies, openapi, resolve } from "../support/contracts.js";
 import type { Doc } from "../support/contracts.js";
 import { GLOBEX, RAIN, marketOpened, tradeExecuted } from "../support/fakes.js";
@@ -68,7 +68,7 @@ describe("contracts/openapi.yaml", () => {
 
   it("names the statuses, outcomes, intervals and prices of the domain", () => {
     expect(schema("MarketStatus")["enum"]).toEqual([...MARKET_STATUSES]);
-    expect(schema("Market")["properties"].outcome.enum).toEqual([...SIDES, null]);
+    expect(schema("Market")["properties"].outcome.enum).toEqual([...OUTCOMES, null]);
     expect(schema("History")["properties"].interval.enum).toEqual(INTERVALS);
     expect(resolve(openapi, { $ref: "#/components/schemas/PriceMicro" })).toMatchObject({ minimum: MIN_PRICE_MICRO, maximum: MAX_PRICE_MICRO });
   });

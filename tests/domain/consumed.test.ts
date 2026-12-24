@@ -14,6 +14,8 @@ describe("readMarketMessage", () => {
     });
     expect(projected(marketClosed()).change).toEqual({ kind: "closed", version: 2, at: minute(600) });
     expect(projected(marketResolved({ outcome: "NO" })).change).toEqual({ kind: "resolved", version: 3, at: minute(700), outcome: "NO" });
+    expect(projected(marketResolved({ outcome: "INVALID" })).change).toMatchObject({ outcome: "INVALID" });
+    expect(readMarketMessage(marketResolved({ outcome: "VOID" }))).toMatchObject({ disposition: "stored", reason: "data.outcome must be one of YES, NO, INVALID" });
     expect(projected(trade()).change).toEqual({ kind: "traded", sequence: 3, at: minute(3), yesPriceMicro: 615_000, volumeMicro: 2_500_000 });
   });
 

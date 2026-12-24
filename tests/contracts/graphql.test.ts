@@ -4,7 +4,7 @@ import type { IntrospectionQuery } from "graphql";
 import { describe, expect, it } from "vitest";
 import { INTERVALS } from "../../src/domain/history.js";
 import { MARKET_STATUSES } from "../../src/domain/projection.js";
-import { SIDES } from "../../src/domain/units.js";
+import { OUTCOMES } from "../../src/domain/units.js";
 import { INTERVAL_NAMES } from "../../src/web/graphql/resolvers.js";
 import { openapi } from "../support/contracts.js";
 import type { Doc } from "../support/contracts.js";
@@ -38,7 +38,7 @@ describe("contracts/graphql/schema.graphql", () => {
 
   it("names the statuses, outcomes and intervals of the domain", () => {
     expect(valuesOf("MarketStatus")).toEqual(MARKET_STATUSES.map((status) => status.toUpperCase()));
-    expect(valuesOf("Outcome")).toEqual([...SIDES]);
+    expect(valuesOf("Outcome")).toEqual([...OUTCOMES]);
     expect(valuesOf("HistoryInterval")).toEqual(INTERVALS.map((interval) => INTERVAL_NAMES[interval]));
   });
 

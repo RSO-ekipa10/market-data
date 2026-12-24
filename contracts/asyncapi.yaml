@@ -37,7 +37,8 @@ channels:
     address: chance.markets.{event}.{tenantId}
     description: |
       Stream MARKETS. Opening a market creates its summary and the first price point; closing and resolving change its
-      status. After resolution the YES price is 1000000 or 0, according to the outcome.
+      status. After a resolution as YES or NO the YES price is 1000000 or 0; INVALID leaves it
+      where the trades left it.
     parameters:
       event:
         enum: [MarketOpened, MarketClosed, MarketResolved]
@@ -211,7 +212,7 @@ components:
         marketId:
           $ref: '#/components/schemas/Uuid'
         outcome:
-          enum: ['YES', 'NO']
+          enum: ['YES', 'NO', 'INVALID']
         resolvedAt:
           $ref: '#/components/schemas/Instant'
         version:

@@ -1,7 +1,7 @@
 import type { ProjectionEvent } from "./consumed.js";
 import { DomainError } from "./errors.js";
 import { MICROS_PER_UNIT, addMicro } from "./units.js";
-import type { Side } from "./units.js";
+import type { Outcome } from "./units.js";
 
 // The read model (ADR-021): a summary per market and a series of price points. Any order of the same events, with any
 // repeats, ends in the same result:
@@ -23,7 +23,7 @@ export interface MarketSummary {
   opening: { question: string; closeTime: Date; startingPriceMicro: number; at: Date } | null;
   closedAt: Date | null;
   /** Set exactly when the status is "resolved". */
-  resolution: { outcome: Side; at: Date } | null;
+  resolution: { outcome: Outcome; at: Date } | null;
   /** The trade with the highest sequence seen. */
   lastTrade: { sequence: number; yesPriceMicro: number; at: Date } | null;
   /** Trades seen: lower than the last sequence while some are missing. */
@@ -100,9 +100,13 @@ export function isListed(summary: MarketSummary): summary is ListedMarket {
   return summary.status !== null && summary.opening !== null;
 }
 
-/** The YES price to show: the final one once resolved, else the last trade's, else the starting price. */
+/**
+ * The YES price to show: the final one of a market resolved YES or NO, else the last trade's, else the starting price.
+ * An INVALID market paid no share, so it has no final price.
+ */
 export function currentPriceYesMicro({ resolution, lastTrade, opening }: MarketSummary): number | null {
-  if (resolution !== null) return resolution.outcome === "YES" ? MICROS_PER_UNIT : 0;
+  if (resolution?.outcome === "YES") return MICROS_PER_UNIT;
+  if (resolution?.outcome === "NO") return 0;
   return lastTrade?.yesPriceMicro ?? opening?.startingPriceMicro ?? null;
 }
 

@@ -30,10 +30,11 @@ enum MarketStatus {
   RESOLVED
 }
 
-"How a market was resolved."
+"How a market was resolved. INVALID: the question could not be answered, the market was cancelled and no side won."
 enum Outcome {
   YES
   NO
+  INVALID
 }
 
 "The width of a price bucket. Buckets are counted from the Unix epoch, in UTC."
@@ -60,7 +61,7 @@ type Market {
   startingPriceYesMicro: Int!
   "Null until the first trade."
   lastPriceYesMicro: Int
-  "1000000 or 0 once resolved, before that the last trade's price, else the starting price."
+  "1000000 or 0 once resolved YES or NO, else the last trade's price, else the starting price."
   currentPriceYesMicro: Int!
   volumeMicro: Long!
   tradeCount: Long!

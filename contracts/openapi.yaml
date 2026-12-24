@@ -432,8 +432,8 @@ components:
         resolvedAt: {type: ['string', 'null'], format: date-time}
         outcome:
           type: ['string', 'null']
-          enum: ['YES', 'NO', null]
-          description: Set exactly when the market is resolved
+          enum: ['YES', 'NO', 'INVALID', null]
+          description: Set exactly when the market is resolved. `INVALID` cancelled the market, and no side won
         startingPriceYesMicro: {$ref: '#/components/schemas/PriceMicro'}
         lastPriceYesMicro:
           description: The price of the newest trade; null before the first one
@@ -444,7 +444,7 @@ components:
           type: integer
           minimum: 0
           maximum: 1000000
-          description: The price to show. `1000000` or `0` once resolved, else the last trade's, else the starting price
+          description: The price to show. `1000000` or `0` once resolved YES or NO, else the last trade's, else the starting price
         volumeMicro: {$ref: '#/components/schemas/Microcredits'}
         tradeCount: {type: integer, minimum: 0}
         lastTradeSequence:
