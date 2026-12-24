@@ -103,7 +103,13 @@
           "enum": ["PORT", "DATABASE_URL"]
         }
       },
+      "required": ["NATS_URL"],
       "properties": {
+        "NATS_URL": {
+          "type": "string",
+          "pattern": "^(nats|tls)://[^/\\s]+$",
+          "description": "A nats:// or tls:// URL, what src/config.ts accepts."
+        },
         "APP_ENV": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{0,31}$",

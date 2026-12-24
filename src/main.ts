@@ -1,16 +1,23 @@
 import type pg from "pg";
+import { InboxPurge } from "./adapters/maintenance.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
+import { JetStreamConsumer, MARKETS_CONSUMER, TENANTS_CONSUMER, TRADING_CONSUMER } from "./adapters/nats/jetstream-consumer.js";
+import type { JetStreamConsumerOptions } from "./adapters/nats/jetstream-consumer.js";
+import { handleMarketMessage, handleTenantMessage } from "./adapters/nats/message-handlers.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig } from "./config.js";
 import type { Config } from "./config.js";
 import { createLogger } from "./logger.js";
 import { createShutdown, registerShutdownSignals } from "./shutdown.js";
 import type { Logger } from "./usecases/ports/runtime.js";
 import type { Store } from "./usecases/ports/store.js";
+import { ProvisionTenant } from "./usecases/provision-tenant.js";
+import { RecordEvent } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
 
-// Composition root: the only place that wires configuration, logger, store and web application together.
+// Composition root: the only place that wires configuration, logger, store, consumers and web application together.
 
 const nothingToStop = (): Promise<void> => Promise.resolve();
 
@@ -31,6 +38,26 @@ async function migrateWhenReachable(pool: pg.Pool, logger: Logger): Promise<void
       await pause(MIGRATION_PAUSE_MS);
     }
   }
+}
+
+/** One consumer for each stream; none without a broker, which only APP_ENV=local may leave out. */
+function buildConsumers(url: string | null, store: Store, logger: Logger): JetStreamConsumer[] {
+  if (url === null) {
+    logger.warn({}, "NATS_URL is not set: no events are consumed (APP_ENV=local)");
+    return [];
+  }
+  const deps = { store, clock: systemClock, logger };
+  const tenants = new ProvisionTenant(deps);
+  const events = new RecordEvent(deps);
+  const consumer = (spec: typeof TENANTS_CONSUMER, handle: JetStreamConsumerOptions["handle"]): JetStreamConsumer =>
+    new JetStreamConsumer({ url, spec, handle, parking: store.direct.parking, clock: systemClock, logger });
+
+  return [
+    consumer(TENANTS_CONSUMER, (data) => handleTenantMessage(data, { consumer: TENANTS_CONSUMER.name, tenants, logger })),
+    ...[MARKETS_CONSUMER, TRADING_CONSUMER].map((spec) =>
+      consumer(spec, (data) => handleMarketMessage(data, { consumer: spec.name, events, logger })),
+    ),
+  ];
 }
 
 /** A configuration problem is reported on stderr and ends the process; anything else is a bug and propagates. */
@@ -71,6 +98,11 @@ async function start(): Promise<void> {
   await app.listen({ host: "0.0.0.0", port: config.port });
   logger.info({ port: config.port }, "Listening");
 
+  const consumers = buildConsumers(config.natsUrl, store, logger);
+  for (const consumer of consumers) consumer.start();
+  const inboxPurge = new InboxPurge({ inbox: store.direct.inbox, clock: systemClock, logger });
+  inboxPurge.start();
+
   // The order and timing of a shutdown are defined in shutdown.ts.
   const shutdown = createShutdown(
     {
@@ -78,8 +110,10 @@ async function start(): Promise<void> {
         draining = true;
       },
       closeServer: () => app.close(),
-      stopConsumers: nothingToStop,
-      stopMaintenance: nothingToStop,
+      stopConsumers: async () => {
+        await Promise.all(consumers.map((consumer) => consumer.stop()));
+      },
+      stopMaintenance: () => inboxPurge.stop(),
       stopRuntimeConfig: nothingToStop,
       closeEvents: nothingToStop,
       closeDatabase: async () => {

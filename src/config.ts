@@ -18,6 +18,8 @@ export interface Config {
   /** Null only when isLocal: data is then kept in memory. */
   databaseUrl: string | null;
   databasePoolMax: number;
+  /** The broker the events are consumed from. Null only when isLocal: nothing is then consumed. */
+  natsUrl: string | null;
 }
 
 export class ConfigError extends Error {
@@ -84,6 +86,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   const databasePoolMax = reader.int("DATABASE_POOL_MAX", 5, { min: 1, max: 50 });
 
+  const natsUrl = reader.url("NATS_URL", ["nats:", "tls:"]);
+  if (!isLocal && reader.string("NATS_URL") === undefined) {
+    reader.problems.push("NATS_URL is required (the NATS server with the events of the other services); only APP_ENV=local may leave it out");
+  }
+
   if (reader.problems.length > 0) throw new ConfigError(reader.problems);
-  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax };
+  return { appEnv, isLocal, port, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl };
 }
