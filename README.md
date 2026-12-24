@@ -135,6 +135,18 @@ Without `DATABASE_URL` the data stays in memory, and a tenant is registered when
 The API checks tokens even locally: by default against a Keycloak of the identity repository on port 8081.
 [`compose.yaml`](compose.yaml) starts PostgreSQL and NATS, and its header says how to run the service with them.
 
+A local run without `NATS_URL` also has `POST /local/events`, which takes one CloudEvent and handles it as the consumer
+of its stream would, so the API has something to show:
+
+```bash
+curl -X POST http://localhost:8080/local/events -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{
+  "specversion": "1.0", "id": "018f3c1e-7a00-7000-8000-000000000001", "type": "si.chance.markets.MarketOpened.v1",
+  "tenantid": "'"$TENANT_ID"'",
+  "data": { "marketId": "018f3c1e-7a00-7000-8000-000000000101", "version": 1, "question": "Will it rain?",
+            "startingPrice": 0.4, "openedAt": "2026-11-01T10:00:00Z", "closeTime": "2026-11-03T10:00:00Z" }
+}'
+```
+
 ## Tests
 
 ```bash
@@ -158,7 +170,7 @@ The chart is checked the way the pipeline checks it: `helm lint helm -f helm/val
 | `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the inbox purge, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The HTTP API (OpenAPI), the consumed events (AsyncAPI) and copies of the publishers' contracts | |
-| `src/web` | The Fastify app, token checks, routes and their schemas, problem details | the domain, the use cases |
+| `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details | the domain, the use cases |
 | `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
 | `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
 | `helm` | Chart with dev and prod values and a `helm test` smoke test | |

@@ -91,6 +91,8 @@ const pageLimit = (max: number) => ({ type: "integer", minimum: 1, maximum: max 
 const oneMarket = { type: "object", required: ["marketId"], properties: { marketId: uuid } } as const;
 
 export const schemas = {
+  // One CloudEvent: the consumers' readers check it, so the schema only asks for an object.
+  localEvent: { body: { type: "object" }, response: { 200: object({ result: text }), ...problemResponses } },
   listMarkets: {
     // 3800 characters are room for the 100 ids one request may name.
     querystring: query({ status: { type: "string", enum: MARKET_STATUSES }, limit: pageLimit(100), cursor, ids: { type: "string", maxLength: 3800 } }),

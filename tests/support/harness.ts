@@ -15,7 +15,7 @@ import { createIdentity } from "./tokens.js";
  * The application over a memory store that holds the tenant ACME, with an in-memory log, health checks that a test can
  * flip and tokens signed by a key of the run.
  */
-export async function createHarness(options: { getKey?: AuthOptions["getKey"] } = {}) {
+export async function createHarness(options: { getKey?: AuthOptions["getKey"]; local?: boolean } = {}) {
   const core = createCore();
   await core.createTenant(tenantCreated());
   const identity = await createIdentity();
@@ -37,6 +37,7 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"] } 
       isDraining: () => state.draining,
     },
     auth: { ...identity.auth, ...(options.getKey && { getKey: options.getKey }) },
+    ...(options.local && { local: { provisionTenant: core.provisioning, recordEvent: core.recording } }),
     useCases: {
       listMarkets: new ListMarkets(core.store),
       getMarket: new GetMarket(core.store),
