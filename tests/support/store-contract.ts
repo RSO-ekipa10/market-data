@@ -97,6 +97,8 @@ export function describeStore(create: () => Store): void {
       const [one, other] = [await store.ensureTenant(freshId(), minute(0)), await store.ensureTenant(freshId(), minute(0))];
       await applyAll(one);
       expect(await other.direct.queries.findMarket(RAIN)).toBeNull();
+      const slices = await other.direct.queries.priceSlices(new Map([[RAIN, minute(0)]]), { interval: "1h", to: minute(1000), limit: 100 });
+      expect(slices.get(RAIN)).toEqual({ previousCloseYesMicro: null, candles: [] });
       expect(await other.direct.upkeep.countRows(1)).toEqual({ summaries: 0, points: 0 });
     });
   });
@@ -108,8 +110,9 @@ export function describeStore(create: () => Store): void {
       const { queries, upkeep } = tenant.direct;
       for (const [marketId, summary] of expected.summaries) {
         expect(await queries.findMarket(marketId)).toEqual(summary);
-        const range = { interval: "1h", from: minute(-60), to: minute(1000), limit: 100 } as const;
-        expect(await queries.candles(marketId, range)).toEqual(toCandles(pointsOf(marketId), "1h"));
+        const range = { interval: "1h", to: minute(1000), limit: 100 } as const;
+        const slices = await queries.priceSlices(new Map([[marketId, minute(-60)]]), range);
+        expect(slices.get(marketId)).toEqual({ previousCloseYesMicro: null, candles: toCandles(pointsOf(marketId), "1h") });
       }
       expect(await upkeep.countRows(1)).toEqual({ summaries: expected.summaries.size, points: expected.points.size });
     });
@@ -154,16 +157,32 @@ export function describeStore(create: () => Store): void {
       const { queries } = tenant.direct;
       expect([await queries.hasPoint(RAIN, 3), await queries.hasPoint(RAIN, 4), await queries.hasPoint("x", 1)]).toEqual([true, false, false]);
 
+      const slice = async (from: Date, to = minute(1000), limit = 100) =>
+        (await queries.priceSlices(new Map([[RAIN, from]]), { interval: "1m", to, limit })).get(RAIN)!;
       // From the second minute on, and without the point that lies exactly at the end.
       const inRange = pointsOf(RAIN).filter(({ at }) => at >= minute(1) && at < minute(70));
-      expect(await queries.candles(RAIN, { interval: "1m", from: minute(1), to: minute(70), limit: 100 })).toEqual(toCandles(inRange, "1m"));
-      const first = await queries.candles(RAIN, { interval: "1m", from: minute(0), to: minute(1000), limit: 1 });
-      expect(first).toEqual(toCandles(pointsOf(RAIN), "1m").slice(0, 1));
+      expect((await slice(minute(1), minute(70))).candles).toEqual(toCandles(inRange, "1m"));
+      expect((await slice(minute(0), minute(1000), 1)).candles).toEqual(toCandles(pointsOf(RAIN), "1m").slice(0, 1));
 
-      expect(await queries.lastPointBefore(RAIN, minute(70))).toMatchObject({ sequence: 2, at: minute(1) });
+      const priceOf = (sequence: number) => pointsOf(RAIN).find((point) => point.sequence === sequence)!.yesPriceMicro;
+      expect((await slice(minute(70))).previousCloseYesMicro).toBe(priceOf(2));
       // Two points share minute 1: the higher sequence is the later one.
-      expect(await queries.lastPointBefore(RAIN, minute(2))).toMatchObject({ sequence: 2 });
-      expect(await queries.lastPointBefore(RAIN, minute(0))).toBeNull();
+      expect((await slice(minute(2))).previousCloseYesMicro).toBe(priceOf(2));
+      expect((await slice(minute(0))).previousCloseYesMicro).toBeNull();
+    });
+
+    it("cuts several markets at once, each from its own start", async () => {
+      const tenant = await tenantStore();
+      await applyAll(tenant);
+      const starts = new Map([[SNOW, minute(0)], [unlisted, minute(0)], [RAIN, minute(2)], ["x", minute(0)]]);
+      const slices = await tenant.direct.queries.priceSlices(starts, { interval: "1h", to: minute(1000), limit: 100 });
+      expect([...slices.keys()].sort()).toEqual([...starts.keys()].sort());
+      for (const [marketId, from] of starts) {
+        const points = pointsOf(marketId).filter(({ at }) => at >= from);
+        expect(slices.get(marketId)!.candles).toEqual(toCandles(points, "1h"));
+      }
+      expect(slices.get(RAIN)!.previousCloseYesMicro).not.toBeNull();
+      expect(slices.get("x")).toEqual({ previousCloseYesMicro: null, candles: [] });
     });
   });
 

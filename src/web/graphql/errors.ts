@@ -44,13 +44,18 @@ export const syntaxEntry = (error: GraphQLError): ErrorEntry => refused(error, e
 // "Did you mean ...?" would hand out the names of a schema that cannot be introspected.
 const SUGGESTION = / Did you mean .*\?$/s;
 
+// A read that fails for a page of markets fails the field of each with the same error; the log needs it once.
+const logged = new WeakSet<Error>();
+
 /** The entry of an error that graphql reports, from a field that failed or from a query that cannot run. */
 export function graphqlEntry(error: GraphQLError, log: FastifyBaseLogger, hideSuggestions: boolean): ErrorEntry {
   const cause = error.originalError;
   if (cause instanceof UseCaseError) return { ...entryOf(describeError(cause)), ...place(error) };
   // Only a field that ran has a path: whatever else failed there is a bug, and its text stays in the log.
   if (error.path !== undefined) {
-    log.error({ err: cause ?? error, path: error.path }, "A GraphQL field failed");
+    const err = cause ?? error;
+    if (!logged.has(err)) log.error({ err, path: error.path }, "A GraphQL field failed");
+    logged.add(err);
     return { ...entryOf(describeError(new Error() as FastifyError)), ...place(error) };
   }
   // The limits and the scalars name their code themselves.

@@ -61,6 +61,26 @@ describe("the cost limit", () => {
     expect(codes(await under({ maxComplexity: 60 }, query, { n: 30 }))).toEqual(["complexity_limit_exceeded"]);
   });
 
+  it("is not misled by a variable with the name of an object's own method", async () => {
+    const query = "query($toString: [ID!]) { markets(ids: $toString, first: 100) { items { version } } }";
+    expect(codes(await under({ maxComplexity: 220 }, query))).toEqual(["complexity_limit_exceeded"]);
+    expect(codes(await under({ maxComplexity: 221 }, query))).toEqual([]);
+  });
+
+  it("charges the rows of a page that selects none of them", async () => {
+    const query = `{ history(marketId: "${RAIN}", first: 500) { marketId } }`;
+    expect(codes(await under({ maxComplexity: 520 }, query))).toEqual(["complexity_limit_exceeded"]);
+    expect(codes(await under({ maxComplexity: 521 }, query))).toEqual([]);
+    const wide = "{ markets(first: 100) { items { a: history(first: 500) { marketId } b: history(first: 499) { marketId } } } }";
+    expect(codes(await graphql(h, wide))).toEqual(["complexity_limit_exceeded"]);
+  });
+
+  it("limits the reads of one query", async () => {
+    const reads = (count: number) => `{ ${Array.from({ length: count }, (_, i) => `a${i}: market(id: "${RAIN}") { version }`).join(" ")} }`;
+    expect(codes(await graphql(h, reads(20)))).toEqual([]);
+    expect(codes(await graphql(h, reads(21)))).toEqual(["complexity_limit_exceeded"]);
+  });
+
   it("charges every alias", async () => {
     const three = `{ a: market(id: "${RAIN}") { version } b: market(id: "${RAIN}") { version } c: market(id: "${RAIN}") { version } }`;
     expect(codes(await under({ maxComplexity: 66 }, three))).toEqual([]);
@@ -71,6 +91,23 @@ describe("the cost limit", () => {
     const buckets = `{ history(marketId: "${RAIN}", first: 500) { buckets { start openYesMicro highYesMicro lowYesMicro closeYesMicro volumeMicro trades } } }`;
     expect(codes(await graphql(h, `{ markets(first: 100) { items { ${MARKET_FIELDS} } } }`))).toEqual([]);
     expect(codes(await graphql(h, buckets))).toEqual([]);
+  });
+});
+
+describe("the history of each market", () => {
+  const page = (markets: number, buckets: number) =>
+    `{ markets(first: ${markets}) { items { history(first: ${buckets}) { buckets { closeYesMicro } } } } }`;
+
+  it("costs a read and its buckets for every market", async () => {
+    // markets (21); for each of 2 markets: items (1), history (21) and, for each of 3 buckets, buckets and its field.
+    expect(codes(await under({ maxComplexity: 77 }, page(2, 3)))).toEqual([]);
+    expect(codes(await under({ maxComplexity: 76 }, page(2, 3)))).toEqual(["complexity_limit_exceeded"]);
+  });
+
+  it("is refused for many markets with long histories", async () => {
+    const refused = await graphql(h, page(100, 500));
+    expect([refused.status, ...codes(refused)]).toEqual([400, "complexity_limit_exceeded"]);
+    expect(codes(await graphql(h, page(20, 100)))).toEqual([]);
   });
 });
 

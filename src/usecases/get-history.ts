@@ -1,11 +1,13 @@
 import { DomainError } from "../domain/errors.js";
 import { bucketStart, bucketWidthMs, historyWindow, isWritableTime } from "../domain/history.js";
 import type { Candle, HistoryWindow, Interval } from "../domain/history.js";
+import type { ListedMarket } from "../domain/projection.js";
 import { HistoryPaused, ValidationFailed } from "./errors.js";
 import { findMarketForRead } from "./get-market.js";
 import type { MarketInput } from "./get-market.js";
 import { decodeCursor, encodeCursor, invalidCursor, pageSize } from "./paging.js";
 import type { Clock, HistoryRules } from "./ports/runtime.js";
+import type { MarketQueries, PriceSlice } from "./ports/read-model.js";
 import type { Store } from "./ports/store.js";
 import { requireTenant } from "./tenant-access.js";
 
@@ -59,40 +61,76 @@ function positionOf(cursor: string, { interval = DEFAULT_INTERVAL, from, to }: H
   return position;
 }
 
+export interface SeveralHistoriesInput {
+  tenantId: string;
+  /** Markets the caller has just read. */
+  markets: readonly ListedMarket[];
+  interval?: Interval;
+  limit?: number;
+}
+
 export class GetHistory {
   constructor(private readonly deps: { store: Store; clock: Clock; rules: () => HistoryRules }) {}
 
   async get(input: HistoryInput): Promise<HistoryPage> {
-    const { store, clock, rules } = this.deps;
-    const size = pageSize(input.limit, PAGE);
-    // Read once, so that a change at run time cannot apply half to a request.
-    const { enabled, maxBuckets } = rules();
-    if (!enabled) throw new HistoryPaused();
-
-    const { queries } = (await requireTenant(store, input.tenantId)).direct;
+    const { clock } = this.deps;
+    const { size, maxBuckets } = this.allowed(input.limit);
+    const { queries } = (await requireTenant(this.deps.store, input.tenantId)).direct;
     const market = await findMarketForRead(queries, input);
-    const { interval, from, to, next } =
+    const position =
       input.cursor === undefined
         ? firstPosition(input, market.opening.at, clock.now(), maxBuckets)
         : positionOf(input.cursor, input);
 
-    // One candle more than the page: its start is where the next page begins.
-    const candles = await queries.candles(input.marketId, { interval, from: next, to, limit: size + 1 });
-    const following = candles[size];
-    const previous = await queries.lastPointBefore(input.marketId, next);
-    return {
-      marketId: market.marketId,
-      interval,
-      from,
-      to,
-      previousCloseYesMicro: previous?.yesPriceMicro ?? null,
-      candles: candles.slice(0, size),
-      nextCursor: following === undefined ? null : encodeCursor([interval, from.getTime(), to.getTime(), following.start.getTime()]),
-    };
+    const slices = await readSlices(queries, new Map([[input.marketId, position.next]]), position, size);
+    return pageOf(market.marketId, position, slices.get(input.marketId), size);
+  }
+
+  /** The first page of each market's history, in the order given, from one read of the store. */
+  async getSeveral({ tenantId, markets, interval, limit }: SeveralHistoriesInput): Promise<HistoryPage[]> {
+    const { store, clock } = this.deps;
+    const { size, maxBuckets } = this.allowed(limit);
+    const { queries } = (await requireTenant(store, tenantId)).direct;
+    const now = clock.now();
+    const wanted = markets.map((market) => ({ market, position: firstPosition({ interval }, market.opening.at, now, maxBuckets) }));
+    const [first] = wanted;
+    if (first === undefined) return [];
+
+    const starts = new Map(wanted.map(({ market, position }) => [market.marketId, position.next]));
+    // The interval and the end are the same for all: none of them names a range of its own.
+    const slices = await readSlices(queries, starts, first.position, size);
+    return wanted.map(({ market, position }) => pageOf(market.marketId, position, slices.get(market.marketId), size));
+  }
+
+  private allowed(limit: number | undefined): { size: number; maxBuckets: number } {
+    const size = pageSize(limit, PAGE);
+    // Read once, so that a change at run time cannot apply half to a request.
+    const { enabled, maxBuckets } = this.deps.rules();
+    if (!enabled) throw new HistoryPaused();
+    return { size, maxBuckets };
   }
 }
 
-function firstPosition({ interval = DEFAULT_INTERVAL, from, to }: HistoryInput, openedAt: Date, now: Date, maxBuckets: number): Position {
+/** One candle more than a page: its start is where the next page begins. */
+function readSlices(queries: MarketQueries, starts: ReadonlyMap<string, Date>, { interval, to }: Position, size: number) {
+  return queries.priceSlices(starts, { interval, to, limit: size + 1 });
+}
+
+function pageOf(marketId: string, { interval, from, to }: Position, slice: PriceSlice | undefined, size: number): HistoryPage {
+  const candles = slice?.candles ?? [];
+  const following = candles[size];
+  return {
+    marketId,
+    interval,
+    from,
+    to,
+    previousCloseYesMicro: slice?.previousCloseYesMicro ?? null,
+    candles: candles.slice(0, size),
+    nextCursor: following === undefined ? null : encodeCursor([interval, from.getTime(), to.getTime(), following.start.getTime()]),
+  };
+}
+
+function firstPosition({ interval = DEFAULT_INTERVAL, from, to }: Pick<HistoryInput, "interval" | "from" | "to">, openedAt: Date, now: Date, maxBuckets: number): Position {
   try {
     const window = historyWindow({ interval, from, to, openedAt, now, maxBuckets });
     return { interval: window.interval, from: window.from, to: window.to, next: window.from };

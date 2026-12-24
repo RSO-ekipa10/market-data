@@ -48,6 +48,10 @@ same tokens and tenant rule. mercurius runs them.
 }
 ```
 
+A market has a `history(interval, first)` field too: the first page of its price history, with the rules and errors of
+the `history` query. The histories asked for with the same arguments are one read of the database (a mercurius loader),
+so a page of charts does not cost a query for every market; `GetHistory` serves both.
+
 A failure is a GraphQL error whose `extensions` hold the `code` and `status` of the REST problem, with its other members
 (`fields`, `lastTradeSequence`, `maxPoints`, `retryAfterSeconds`). A field that fails is null and the rest of the query
 still answers, with `200`. A request that cannot run is refused with its own status and no `data`: the token checks,
@@ -59,7 +63,10 @@ One request can ask for much more than a REST one, so a query is also refused, w
 
 - **Depth** (`depth_limit_exceeded`): more than `GRAPHQL_MAX_DEPTH` levels of nested fields.
 - **Cost** (`complexity_limit_exceeded`): more than `GRAPHQL_MAX_COMPLEXITY`. Every field costs 1, a query of the root
-  costs 20 more, and what is under `items` or `buckets` costs once per row asked for (`first`, or the number of `ids`).
+  costs 20 more, as does the history of a market, and what is under `items` or `buckets` costs once per row asked for
+  (`first`, or the number of `ids`). A page costs at least its rows, whatever it selects of them.
+- **Reads** (`complexity_limit_exceeded`): more than 20 queries of the root and histories of markets, each alias counted.
+  They run side by side, and all requests share the connections to the database.
 - **Size** (`complexity_limit_exceeded`): more than 200 fields and fragment spreads in the document, since the work of
   validating it grows with their square. The query text is at most 10 000 characters.
 - **Introspection** (`introspection_disabled`), unless `GRAPHQL_INTROSPECTION` is on, as it is in a local run. No IDE is
@@ -198,7 +205,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `HISTORY_ENABLED` | `true` | **runtime.** `false` pauses the price history |
 | `GRAPHQL_INTROSPECTION` | `false` (`true` when `APP_ENV=local`) | Whether the GraphQL endpoint answers `__schema` and `__type` |
 | `GRAPHQL_MAX_DEPTH` | `5` | The deepest query it runs, 1 to 10 |
-| `GRAPHQL_MAX_COMPLEXITY` | `5000` | The costliest query it runs, 10 to 100000 |
+| `GRAPHQL_MAX_COMPLEXITY` | `5000` | The costliest query it runs, 10 to 100000. It also bounds the rows one query holds in memory, so raise it only together with the memory limit |
 | `RUNTIME_CONFIG_FILE` | none | The file with the runtime keys; the chart sets it |
 | `RUNTIME_CONFIG_POLL_MS` | `10000` | How often it is read again, 1000 to 3600000 |
 

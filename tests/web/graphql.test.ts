@@ -1,6 +1,6 @@
 import { errors } from "jose";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GLOBEX, RAIN, SNOW, marketOpened, marketResolved, minute, tradeExecuted } from "../support/fakes.js";
+import { ACME, GLOBEX, RAIN, SNOW, marketOpened, marketResolved, minute, tradeExecuted } from "../support/fakes.js";
 import { GRAPHQL, codes, graphql } from "../support/graphql.js";
 import { call, createHarness } from "../support/harness.js";
 import type { Harness } from "../support/harness.js";
@@ -63,6 +63,70 @@ describe("the queries", () => {
     expect(answer.status).toBe(200);
     expect(answer.data).toEqual({ there: { version: 1 }, gone: null });
     expect(answer.errors).toMatchObject([{ path: ["gone"], extensions: { code: "not_found", status: 404 } }]);
+  });
+});
+
+describe("the history of each market", () => {
+  const page = `{ markets { items { marketId history(interval: ONE_MINUTE, first: 2) {
+    marketId interval from to previousCloseYesMicro buckets { ${BUCKET_FIELDS} } pageInfo { hasNextPage endCursor } } } } }`;
+
+  /** The calls the store gets for the histories, from now on. */
+  async function countReads(): Promise<string[][]> {
+    const { queries } = (await h.core.tenant(ACME)).direct;
+    const tenant = await h.core.store.findTenant(ACME);
+    const reads: string[][] = [];
+    h.core.store.findTenant = () =>
+      Promise.resolve({
+        ...tenant!,
+        direct: {
+          ...tenant!.direct,
+          queries: {
+            ...queries,
+            priceSlices: (starts, range) => {
+              reads.push([...starts.keys()]);
+              return queries.priceSlices(starts, range);
+            },
+          },
+        },
+      });
+    return reads;
+  }
+
+  it("is the one of the history query, read once for the whole page", async () => {
+    const reads = await countReads();
+    const { data, errors: found } = await graphql(h, page);
+    expect(found).toEqual([]);
+    expect(reads).toEqual([[SNOW, RAIN]]);
+    for (const { marketId, history } of data!["markets"].items) {
+      const { nextCursor, ...body } = await rest(`/markets/${marketId}/history?interval=1m&limit=2`);
+      expect(history).toEqual({ ...body, interval: "ONE_MINUTE", pageInfo: { hasNextPage: nextCursor !== null, endCursor: nextCursor } });
+    }
+  });
+
+  it("is read once for each set of arguments", async () => {
+    const reads = await countReads();
+    const answer = await graphql(h, "{ markets { items { short: history(first: 1) { marketId } long: history { marketId } } } }");
+    expect(answer.errors).toEqual([]);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("goes on in the history query", async () => {
+    const answer = await graphql(h, `{ market(id: "${RAIN}") { history(interval: ONE_MINUTE, first: 1) { pageInfo { endCursor } } } }`);
+    const after = answer.data!["market"].history.pageInfo.endCursor;
+    const next = await graphql(h, `query($after: String) { history(marketId: "${RAIN}", interval: ONE_MINUTE, after: $after) { buckets { start } } }`, { after });
+    expect(next.data!["history"].buckets).toEqual([{ start: minute(1).toISOString() }, { start: minute(2).toISOString() }]);
+  });
+
+  it("fails by itself, with the codes of the history query", async () => {
+    const wrong = await graphql(h, "{ markets(first: 2) { items { marketId bad: history(first: 501) { marketId } good: history { marketId } } } }");
+    expect(wrong.status).toBe(200);
+    expect(wrong.data!["markets"].items[0]).toEqual({ marketId: SNOW, bad: null, good: { marketId: SNOW } });
+    expect(wrong.errors[0]).toMatchObject({ path: ["markets", "items", 0, "bad"], extensions: { code: "validation_failed", fields: [{ field: "first" }] } });
+
+    h.rules.enabled = false;
+    const paused = await graphql(h, "{ markets { items { marketId history { marketId } } } }");
+    expect(paused.data!["markets"].items).toHaveLength(2);
+    expect(codes(paused)).toEqual(["history_paused", "history_paused"]);
   });
 });
 

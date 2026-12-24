@@ -7,7 +7,8 @@ the token names a tenant, and there are no mutations or subscriptions, since the
 
 A failed field is null and has an entry in `errors`. `extensions.code` is the code of the REST problem for the same
 condition and `extensions.status` its HTTP status. A query is refused before it runs, with status 400, when it is
-deeper or costs more than the service allows, or selects more than 200 fields and fragment spreads.
+deeper or costs more than the service allows, selects more than 200 fields and fragment spreads, or reads more than 20
+times (each query of the root and each `history` of a market, aliases counted).
 """
 schema {
   query: Query
@@ -67,6 +68,11 @@ type Market {
   lastTradeAt: DateTime
   "The version of the market's status, as markets numbers it."
   version: Int!
+  """
+  The first page of its price history, as the query `history` gives it without a range; its `endCursor` goes into that
+  query as `after`. The histories of one answer are read together.
+  """
+  history(interval: HistoryInterval, first: Int): PriceHistory
 }
 
 type PageInfo {

@@ -43,7 +43,8 @@ describe("contracts/graphql/schema.graphql", () => {
   });
 
   it("offers the fields of the REST answers", () => {
-    expect(fieldsOf("Market")).toEqual(restFields("Market"));
+    // Over REST a market's history is a request of its own.
+    expect(fieldsOf("Market")).toEqual([...restFields("Market"), "history"]);
     expect(fieldsOf("PriceBucket")).toEqual(restFields("Bucket"));
     // The one difference: REST's nextCursor is in pageInfo.
     expect(fieldsOf("PriceHistory")).toEqual(restFields("History").map((field) => (field === "nextCursor" ? "pageInfo" : field)));

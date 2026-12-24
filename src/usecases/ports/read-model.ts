@@ -22,6 +22,13 @@ export interface VersionUpkeep {
   deleteRetired(version: number, limit: number): Promise<number>;
 }
 
+/** What one market's page of the price history is made of. */
+export interface PriceSlice {
+  /** The price of the latest point before the slice, by time and then sequence; null when there is none. */
+  previousCloseYesMicro: number | null;
+  candles: Candle[];
+}
+
 /** Each query is answered from the version that is active at that moment, never from two. */
 export interface MarketQueries {
   /** Listed or not. */
@@ -31,8 +38,9 @@ export interface MarketQueries {
   /** The listed markets among these ids, in any order. */
   findListed(marketIds: readonly string[]): Promise<MarketSummary[]>;
   hasPoint(marketId: string, sequence: number): Promise<boolean>;
-  /** The candles that `toCandles` makes of the points in [from, to), the oldest `limit` of them. */
-  candles(marketId: string, range: { interval: Interval; from: Date; to: Date; limit: number }): Promise<Candle[]>;
-  /** The latest point before a time, by time and then sequence. */
-  lastPointBefore(marketId: string, before: Date): Promise<PricePoint | null>;
+  /**
+   * A slice for each market of `starts`: the candles that `toCandles` makes of its points from its own start up to
+   * `to`, the oldest `limit` of them. One read, however many markets.
+   */
+  priceSlices(starts: ReadonlyMap<string, Date>, range: { interval: Interval; to: Date; limit: number }): Promise<Map<string, PriceSlice>>;
 }

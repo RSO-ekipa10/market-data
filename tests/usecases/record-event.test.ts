@@ -16,8 +16,9 @@ const events = [
 /** Every point and summary of the tenant, as the queries show them. */
 async function stateOf(core: ReturnType<typeof createCore>, tenantId = ACME) {
   const { queries } = (await core.tenant(tenantId)).direct;
-  const range = { interval: "1m", from: minute(-60), to: minute(1000), limit: 100 } as const;
-  return Promise.all([RAIN, SNOW].map(async (id) => ({ summary: await queries.findMarket(id), candles: await queries.candles(id, range) })));
+  const range = { interval: "1m", to: minute(1000), limit: 100 } as const;
+  const slices = await queries.priceSlices(new Map([RAIN, SNOW].map((id) => [id, minute(-60)])), range);
+  return Promise.all([RAIN, SNOW].map(async (id) => ({ summary: await queries.findMarket(id), candles: slices.get(id)!.candles })));
 }
 
 describe("recording an event", () => {

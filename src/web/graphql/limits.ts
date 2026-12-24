@@ -13,10 +13,14 @@ const MAX_SELECTIONS = 200;
 /** What a field that reads the database costs on top of the one of every field. */
 const READ_COST = 20;
 
+/** Fields that read the database, each alias counted: a query's reads run side by side, on the pool all requests share. */
+const MAX_READS = 20;
+
 /** The fields answered in pages: the list their `first` sizes, and the sizes the use cases give it. */
 const PAGED: Readonly<Record<string, { list: string; fallback: number; max: number }>> = {
   "Query.markets": { list: "items", fallback: 20, max: 100 },
   "Query.history": { list: "buckets", fallback: 100, max: 500 },
+  "Market.history": { list: "buckets", fallback: 100, max: 500 },
 };
 
 /** The types behind the fields whose selections are priced by type. */
@@ -25,6 +29,7 @@ const FIELD_TYPES: Readonly<Record<string, string>> = {
   "Query.market": "Market",
   "Query.history": "PriceHistory",
   "MarketPage.items": "Market",
+  "Market.history": "PriceHistory",
 };
 
 const limitError = (message: string, code: string, node?: OperationDefinitionNode | FieldNode): GraphQLError =>
@@ -43,6 +48,8 @@ interface Size {
   /** Levels of nested fields. */
   depth: number;
   cost: number;
+  /** Reads of the database; the history of every market in a page is one. */
+  reads: number;
 }
 
 /** The list that the enclosing field pages, and how many rows of it were asked for. */
@@ -54,7 +61,8 @@ interface Page {
 type Variables = Record<string, unknown>;
 
 function valueOf(node: ValueNode, variables: Variables): unknown {
-  if (node.kind === Kind.VARIABLE) return variables[node.name.value];
+  // An own property only: a variable may be called "toString".
+  if (node.kind === Kind.VARIABLE) return Object.hasOwn(variables, node.name.value) ? variables[node.name.value] : undefined;
   if (node.kind === Kind.INT) return Number(node.value);
   if (node.kind === Kind.LIST) return node.values;
   return node.kind === Kind.NULL ? null : node;
@@ -75,7 +83,8 @@ function rowsOf(field: FieldNode, { fallback, max }: { fallback: number; max: nu
 
 /**
  * The depth and the cost of an operation. Each selected field costs 1, and READ_COST more when it reads; what is under
- * a paged list costs once for every row asked for. `__schema` and `__type` cost nothing: they are refused outside a
+ * a paged list costs once for every row asked for, and a page costs its rows also when it selects none of them, since
+ * they are read all the same. `__schema` and `__type` cost nothing: they are refused outside a
  * local run.
  */
 function measure(operation: OperationDefinitionNode, fragments: ReadonlyMap<string, FragmentDefinitionNode>, sent: Variables): Size {
@@ -90,10 +99,11 @@ function measure(operation: OperationDefinitionNode, fragments: ReadonlyMap<stri
   const measured = new Map<string, Size>();
 
   const ofSet = (set: SelectionSetNode, type: string, page: Page | null): Size => {
-    const total: Size = { depth: 0, cost: 0 };
-    const add = ({ depth, cost }: Size): void => {
+    const total: Size = { depth: 0, cost: 0, reads: 0 };
+    const add = ({ depth, cost, reads }: Size): void => {
       total.depth = Math.max(total.depth, depth);
       total.cost += cost;
+      total.reads += reads;
     };
     for (const selection of set.selections) {
       if (selection.kind === Kind.FIELD) add(ofField(selection, type, page));
@@ -105,14 +115,16 @@ function measure(operation: OperationDefinitionNode, fragments: ReadonlyMap<stri
 
   const ofField = (field: FieldNode, type: string, page: Page | null): Size => {
     const name = field.name.value;
-    if (name === "__schema" || name === "__type") return { depth: 1, cost: 0 };
+    if (name === "__schema" || name === "__type") return { depth: 1, cost: 0, reads: 0 };
     const key = `${type}.${name}`;
     const paged = PAGED[key];
     const inner = paged ? { list: paged.list, rows: rowsOf(field, paged, variables) } : null;
-    const below = field.selectionSet ? ofSet(field.selectionSet, FIELD_TYPES[key] ?? "", inner ?? page) : { depth: 0, cost: 0 };
-    const own = type === "Query" && name !== "__typename" ? 1 + READ_COST : 1;
+    const below = field.selectionSet ? ofSet(field.selectionSet, FIELD_TYPES[key] ?? "", inner ?? page) : { depth: 0, cost: 0, reads: 0 };
+    // The history of a market is a read of its own, also when it is read along with others.
+    const reads = (type === "Query" && name !== "__typename") || key === "Market.history";
+    const own = reads ? 1 + READ_COST : 1;
     const times = page?.list === name ? page.rows : 1;
-    return { depth: below.depth + 1, cost: (own + below.cost) * times };
+    return { depth: below.depth + 1, cost: (own + Math.max(below.cost, inner?.rows ?? 0)) * times, reads: below.reads + (reads ? 1 : 0) };
   };
 
   const ofFragment = (name: string, page: Page | null): Size => {
@@ -120,8 +132,8 @@ function measure(operation: OperationDefinitionNode, fragments: ReadonlyMap<stri
     const known = measured.get(key);
     if (known !== undefined) return known;
     const fragment = fragments.get(name);
-    if (fragment === undefined) return { depth: 0, cost: 0 };
-    measured.set(key, { depth: 0, cost: 0 });
+    if (fragment === undefined) return { depth: 0, cost: 0, reads: 0 };
+    measured.set(key, { depth: 0, cost: 0, reads: 0 });
     const size = ofSet(fragment.selectionSet, fragment.typeCondition.name.value, page);
     measured.set(key, size);
     return size;
@@ -137,12 +149,15 @@ const limits =
       const fragments = new Map(definitions.flatMap((node) => (node.kind === Kind.FRAGMENT_DEFINITION ? [[node.name.value, node]] : [])));
       for (const operation of definitions) {
         if (operation.kind !== Kind.OPERATION_DEFINITION) continue;
-        const { depth, cost } = measure(operation, fragments, variables);
+        const { depth, cost, reads } = measure(operation, fragments, variables);
         if (depth > maxDepth) {
           context.reportError(limitError(`The query is ${depth} levels deep; the limit is ${maxDepth}`, "depth_limit_exceeded", operation));
         }
         if (cost > maxComplexity) {
           context.reportError(limitError(`The query costs ${cost}; the limit is ${maxComplexity}`, "complexity_limit_exceeded", operation));
+        }
+        if (reads > MAX_READS) {
+          context.reportError(limitError(`The query reads ${reads} times; the limit is ${MAX_READS}`, "complexity_limit_exceeded", operation));
         }
       }
     },

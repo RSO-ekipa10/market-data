@@ -12,7 +12,7 @@ import { schemas } from "../schemas.js";
 export interface ReadUseCases {
   listMarkets: Pick<ListMarkets, "list">;
   getMarket: Pick<GetMarket, "get">;
-  getHistory: Pick<GetHistory, "get">;
+  getHistory: Pick<GetHistory, "get" | "getSeveral">;
 }
 
 const isoOrNull = (time: Date | null | undefined): string | null => time?.toISOString() ?? null;

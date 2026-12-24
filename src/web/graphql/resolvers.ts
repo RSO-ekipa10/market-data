@@ -78,11 +78,56 @@ function sequence(value: number | null | undefined): number | undefined {
 
 const pageInfo = (nextCursor: string | null) => ({ hasNextPage: nextCursor !== null, endCursor: nextCursor });
 
-const marketNode = (market: ListedMarket) => ({ ...marketBody(market), status: market.status.toUpperCase() });
+// `source` is what the history of a market is read for.
+const marketNode = (market: ListedMarket) => ({ ...marketBody(market), status: market.status.toUpperCase(), source: market });
 
 function historyNode(history: Parameters<typeof historyBody>[0]) {
   const { nextCursor, ...body } = historyBody(history);
   return { ...body, interval: INTERVAL_NAMES[history.interval], pageInfo: pageInfo(nextCursor) };
+}
+
+interface MarketHistoryQuery {
+  obj: { source: ListedMarket };
+  params: { interval?: string | null; first?: number | null };
+}
+
+/**
+ * `Market.history` for every market of an answer at once: mercurius collects them and asks here, and those that take
+ * the same arguments are one read. A failure is the value of its own markets' field only.
+ */
+function historiesOf(useCases: ReadUseCases) {
+  return async (queries: MarketHistoryQuery[], { tenantId }: MercuriusContext): Promise<unknown[]> => {
+    const groups = new Map<string, number[]>();
+    queries.forEach(({ params }, index) => {
+      const key = `${params.interval ?? ""} ${params.first ?? ""}`;
+      groups.set(key, [...(groups.get(key) ?? []), index]);
+    });
+
+    const results: unknown[] = [];
+    for (const indexes of groups.values()) {
+      const group = indexes.map((index) => queries[index]!);
+      const { interval, first } = group[0]!.params;
+      try {
+        const histories = await named(PAGE_NAMES, () =>
+          useCases.getHistory.getSeveral({
+            tenantId,
+            markets: group.map(({ obj }) => obj.source),
+            interval: INTERVAL_OF.get(interval ?? ""),
+            limit: first ?? undefined,
+          }),
+        );
+        histories.forEach((history, place) => (results[indexes[place]!] = historyNode(history)));
+      } catch (error) {
+        for (const index of indexes) results[index] = error;
+      }
+    }
+    return results;
+  };
+}
+
+export function loaders(useCases: ReadUseCases) {
+  // Nothing is kept from one request to the next.
+  return { Market: { history: { loader: historiesOf(useCases), opts: { cache: false } } } };
 }
 
 export function resolvers(useCases: ReadUseCases) {

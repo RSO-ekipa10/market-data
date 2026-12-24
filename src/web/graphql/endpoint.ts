@@ -11,7 +11,7 @@ import { HttpError, describeError, notFoundHandler } from "../problems.js";
 import type { ReadUseCases } from "../routes/markets.js";
 import { entryOf, graphqlEntry, queryErrors, syntaxEntry } from "./errors.js";
 import { limitRules, selectionLimitError } from "./limits.js";
-import { resolvers } from "./resolvers.js";
+import { loaders, resolvers } from "./resolvers.js";
 
 export const GRAPHQL_PATH = "/v1/market-data/graphql";
 
@@ -65,6 +65,7 @@ export function registerGraphqlEndpoint(
       await scope.register(engine, {
         schema,
         resolvers: resolvers(useCases),
+        loaders: loaders(useCases),
         routes: false,
         graphiql: false,
         ide: false,

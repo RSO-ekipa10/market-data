@@ -1,14 +1,14 @@
 import pg from "pg";
 import { isUuid } from "../../domain/envelope.js";
 import { bucketWidthMs } from "../../domain/history.js";
-import type { MarketStatus, MarketSummary, PricePoint } from "../../domain/projection.js";
+import type { MarketStatus, MarketSummary } from "../../domain/projection.js";
 import { buildStartFor } from "../../domain/rebuild.js";
 import { parkedReason } from "../../domain/storable.js";
 import { tenantSchemaName } from "../../domain/tenant.js";
 import type { Side } from "../../domain/units.js";
 import type { Inbox, ParkingLot } from "../../usecases/ports/delivery.js";
 import type { EventLog } from "../../usecases/ports/event-log.js";
-import type { MarketQueries, ProjectionWriter, VersionUpkeep } from "../../usecases/ports/read-model.js";
+import type { MarketQueries, PriceSlice, ProjectionWriter, VersionUpkeep } from "../../usecases/ports/read-model.js";
 import type { Logger } from "../../usecases/ports/runtime.js";
 import type { ServiceData, Store, TenantData, TenantDirectory, TenantStore } from "../../usecases/ports/store.js";
 import type { VersionRecord, VersionRegistry } from "../../usecases/ports/versions.js";
@@ -276,14 +276,7 @@ const summaryOf = (row: SummaryColumns): MarketSummary => ({
   volumeMicro: exact(row.volume_micro),
 });
 
-type PointColumns = { market_id: string; sequence: string; priced_at: Date; yes_price_micro: number; volume_micro: string };
-
 const POINT_COLUMNS = "market_id, sequence, priced_at, yes_price_micro, volume_micro";
-
-const pointOfRow = (row: PointColumns): PricePoint => ({
-  marketId: row.market_id, sequence: exact(row.sequence), at: row.priced_at, yesPriceMicro: row.yes_price_micro,
-  volumeMicro: exact(row.volume_micro),
-});
 
 function writerOver(ground: Ground, schema: string): ProjectionWriter {
   const { db } = ground;
@@ -411,40 +404,49 @@ function queriesOver(db: Db, schema: string): MarketQueries {
       const found = await db.query(`SELECT 1 FROM ${points} WHERE ${active} AND market_id = $1 AND sequence = $2`, [marketId, sequence]);
       return affected(found) > 0;
     },
-    async candles(marketId, { interval, from, to, limit }) {
-      if (!isUuid(marketId)) return [];
-      // Buckets counted from the epoch, as bucketStart counts them; open and close follow the sequence.
+    async priceSlices(starts, { interval, to, limit }) {
+      const slices = new Map<string, PriceSlice>([...starts.keys()].map((id) => [id, { previousCloseYesMicro: null, candles: [] }]));
+      const ids = [...starts.keys()].filter(isUuid);
+      // Buckets counted from the epoch, as bucketStart counts them; open and close follow the sequence. A market
+      // without a candle still gives its one row, for the price before.
       const found = await db.query<{
-        start: Date; open: number; high: number; low: number; close: number; volume: string; trades: string;
+        n: string; previous: number | null; start: Date | null; open: number; high: number; low: number; close: number; volume: string; trades: string;
       }>(
-        `SELECT date_bin($1::interval, priced_at, 'epoch'::timestamptz) AS start,
-                (array_agg(yes_price_micro ORDER BY sequence))[1] AS open,
-                max(yes_price_micro) AS high,
-                min(yes_price_micro) AS low,
-                (array_agg(yes_price_micro ORDER BY sequence DESC))[1] AS close,
-                sum(volume_micro) AS volume,
-                count(*) FILTER (WHERE sequence > 0) AS trades
-           FROM ${points}
-          WHERE ${active} AND market_id = $2 AND priced_at >= $3 AND priced_at < $4
-          GROUP BY start
-          ORDER BY start
-          LIMIT $5`,
-        [`${bucketWidthMs(interval)} milliseconds`, marketId, from, to, limit],
+        `SELECT wanted.n, earlier.yes_price_micro AS previous, candle.*
+           FROM unnest($1::uuid[], $2::timestamptz[]) WITH ORDINALITY AS wanted(market_id, since, n)
+           LEFT JOIN LATERAL (
+             SELECT yes_price_micro FROM ${points}
+              WHERE ${active} AND market_id = wanted.market_id AND priced_at < wanted.since
+              ORDER BY priced_at DESC, sequence DESC LIMIT 1
+           ) AS earlier ON true
+           LEFT JOIN LATERAL (
+             SELECT date_bin($3::interval, priced_at, 'epoch'::timestamptz) AS start,
+                    (array_agg(yes_price_micro ORDER BY sequence))[1] AS open,
+                    max(yes_price_micro) AS high,
+                    min(yes_price_micro) AS low,
+                    (array_agg(yes_price_micro ORDER BY sequence DESC))[1] AS close,
+                    sum(volume_micro) AS volume,
+                    count(*) FILTER (WHERE sequence > 0) AS trades
+               FROM ${points}
+              WHERE ${active} AND market_id = wanted.market_id AND priced_at >= wanted.since AND priced_at < $4
+              GROUP BY start
+              ORDER BY start
+              LIMIT $5
+           ) AS candle ON true
+          ORDER BY wanted.n, candle.start`,
+        [ids, ids.map((id) => starts.get(id)), `${bucketWidthMs(interval)} milliseconds`, to, limit],
       );
-      return found.rows.map((row) => ({
-        start: row.start, openYesMicro: row.open, highYesMicro: row.high, lowYesMicro: row.low, closeYesMicro: row.close,
-        volumeMicro: exact(row.volume), trades: exact(row.trades),
-      }));
-    },
-    async lastPointBefore(marketId, before) {
-      if (!isUuid(marketId)) return null;
-      const found = await db.query<PointColumns>(
-        `SELECT ${POINT_COLUMNS} FROM ${points} WHERE ${active} AND market_id = $1 AND priced_at < $2
-          ORDER BY priced_at DESC, sequence DESC LIMIT 1`,
-        [marketId, before],
-      );
-      const row = found.rows[0];
-      return row === undefined ? null : pointOfRow(row);
+      for (const row of found.rows) {
+        const slice = slices.get(ids[Number(row.n) - 1] ?? "");
+        if (slice === undefined) continue;
+        slice.previousCloseYesMicro = row.previous;
+        if (row.start === null) continue;
+        slice.candles.push({
+          start: row.start, openYesMicro: row.open, highYesMicro: row.high, lowYesMicro: row.low, closeYesMicro: row.close,
+          volumeMicro: exact(row.volume), trades: exact(row.trades),
+        });
+      }
+      return slices;
     },
   };
 }
