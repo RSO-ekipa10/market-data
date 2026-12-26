@@ -4,7 +4,9 @@ replicaCount: 1
 
 env:
   APP_ENV: production
-  # The issuer of the deployed identity provider, as its tokens name it. Empty, the Pod does not start.
+  # Empty on purpose: the pipeline sets https://<public host>/realms/chance from the organization variable PUBLIC_HOST
+  # (host-values in ci-cd.yml). Left empty, the Pod stops at start with "AUTH_ISSUER is required" instead of answering
+  # 401 to every token.
   AUTH_ISSUER: ""
 
 # The place for a lasting change of a runtime key (README, "Runtime configuration").

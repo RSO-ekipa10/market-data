@@ -41,6 +41,10 @@ jobs:
       deploy: false # tests and image build only
       azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
       dockerhub-username: ${{ vars.DOCKERHUB_USERNAME }}
+      # The tokens name the identity provider's public address as their issuer.
+      public-host: ${{ vars.PUBLIC_HOST }}
+      host-values: |
+        env.AUTH_ISSUER=https://{host}/realms/chance
     # Each secret by name instead of "inherit": the shared workflow receives nothing else.
     secrets:
       app-env: ${{ secrets.MARKET_DATA_ENV }} # the Secret market-data-env, one KEY=VALUE per line

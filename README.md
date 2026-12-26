@@ -388,6 +388,11 @@ Pod runs exactly the image that was built. The schema of the chart bounds `SHUTD
 The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline creates it from the repository secret
 `MARKET_DATA_ENV`.
 
+`AUTH_ISSUER` is empty in `helm/values-prod.yaml`. The shared pipeline sets it to `https://<public host>/realms/chance`
+from the organization variable `PUBLIC_HOST`, for the production chart checks and for a deploy, and a deploy without the
+variable stops. A pull request that gets no organization variables, as from Dependabot or a fork, checks the chart with a
+stand-in host.
+
 ## Follow-ups
 
 - **What it needs to run.** PostgreSQL with the database and the login role `market_data`, which owns it, and the
