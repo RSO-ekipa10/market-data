@@ -15,7 +15,7 @@ import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig, runtimeKeysInEnv } from "./config.js";
 import type { Config } from "./config.js";
 import { createLogger } from "./logger.js";
-import { createShutdown, registerShutdownSignals } from "./shutdown.js";
+import { createShutdown, exitWhileStarting, registerShutdownSignals } from "./shutdown.js";
 import type { ProjectionMeter } from "./usecases/ports/metrics.js";
 import type { Logger } from "./usecases/ports/runtime.js";
 import type { Store } from "./usecases/ports/store.js";
@@ -87,6 +87,7 @@ function configOrExit(): Config {
 async function start(): Promise<void> {
   const config = configOrExit();
   const logger = createLogger(config.logLevel);
+  const started = exitWhileStarting(process, logger, (code) => process.exit(code));
   logger.info({ appEnv: config.appEnv }, "Starting market-data");
 
   const runtime = new RuntimeConfig({
@@ -180,6 +181,7 @@ async function start(): Promise<void> {
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );
   registerShutdownSignals(shutdown);
+  started();
 }
 
 start().catch((error: unknown) => {
