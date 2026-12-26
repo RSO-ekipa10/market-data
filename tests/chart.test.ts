@@ -104,3 +104,28 @@ describe("chart metrics port", () => {
     );
   });
 });
+
+describe("chart autoscaling", () => {
+  it("scales the Deployment on CPU, only when it is on, within the values", () => {
+    const hpa = fileText("helm/templates/hpa.yaml");
+    expect(hpa).toMatch(/^\{\{- if \.Values\.autoscaling\.enabled \}\}/);
+    expect(hpa).toContain("apiVersion: autoscaling/v2");
+    expect(hpa).toMatch(/scaleTargetRef:\s+apiVersion: apps\/v1\s+kind: Deployment\s+name: \{\{ include "market-data\.resourceName" \. \}\}/);
+    expect(hpa).toContain("minReplicas: {{ $scaling.minReplicas }}");
+    expect(hpa).toContain("maxReplicas: {{ $scaling.maxReplicas }}");
+    expect(hpa).toMatch(/name: cpu\s+target:\s+type: Utilization\s+averageUtilization: \{\{ \$scaling\.targetCPUUtilizationPercentage \}\}/);
+  });
+
+  it("leaves the number of Pods to the autoscaler and never starts a third one in a rollout", () => {
+    const deployment = fileText("helm/templates/deployment.yaml").replace(/\r/g, "");
+    expect(deployment).toMatch(/\{\{- if not \.Values\.autoscaling\.enabled \}\}\n(\s*#[^\n]*\n)? {2}replicas: \{\{ \.Values\.replicaCount \}\}\n\s*\{\{- end \}\}/);
+    expect(deployment).toMatch(/type: RollingUpdate\n\s+rollingUpdate:\n(\s*#[^\n]*\n)* +maxSurge: 0\n +maxUnavailable: 1/);
+  });
+
+  it("is on in prod and off elsewhere, and cannot go past the two Pods the database has connections for", () => {
+    expect(fileText("helm/values.yaml")).toMatch(/^autoscaling:\r?\n {2}enabled: false$/m);
+    expect(fileText("helm/values-prod.yaml")).toMatch(/^autoscaling:\r?\n {2}enabled: true$/m);
+    type Schema = { properties: { autoscaling: { properties: { maxReplicas: { maximum: number } } } } };
+    expect((JSON.parse(fileText("helm/values.schema.json")) as Schema).properties.autoscaling.properties.maxReplicas.maximum).toBe(2);
+  });
+});

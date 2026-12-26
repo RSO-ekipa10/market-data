@@ -3,7 +3,7 @@
   "title": "Values of the market-data chart",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "replicaCount", "service", "metrics", "existingSecret", "env", "runtime", "resources", "probes", "networkPolicy", "smokeTest"],
+  "required": ["image", "replicaCount", "autoscaling", "service", "metrics", "existingSecret", "env", "runtime", "resources", "probes", "networkPolicy", "smokeTest"],
   "definitions": {
     "labels": {
       "type": "object",
@@ -60,6 +60,26 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 5
+    },
+    "autoscaling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "minReplicas", "maxReplicas", "targetCPUUtilizationPercentage"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minReplicas": { "type": "integer", "minimum": 1 },
+        "maxReplicas": {
+          "type": "integer",
+          "maximum": 2,
+          "description": "Each Pod may open 5 database connections and the role is allowed 10: raise the role's limit before raising this."
+        },
+        "targetCPUUtilizationPercentage": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 200,
+          "description": "Of the CPU request, so above 100 where the request is well under what a Pod may use."
+        }
+      }
     },
     "image": {
       "type": "object",

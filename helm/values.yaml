@@ -61,6 +61,15 @@ image:
 
 replicaCount: 1
 
+# A HorizontalPodAutoscaler that owns the number of Pods in place of replicaCount; local and dev runs keep one fixed
+# replica. The percentage is of the CPU request (resources.requests.cpu), so 120 of 25m is 30m for each Pod on average.
+# maxReplicas stops at 2 because of the database role's connection limit (ADR-063).
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 120
+
 # Added to the Pod template. The prometheus.io/* ones are the chart's own.
 podAnnotations: {}
 
