@@ -33,15 +33,29 @@ describe("chart runtime file", () => {
 });
 
 describe("chart secrets", () => {
-  it("takes them from the Secret that existingSecret names", () => {
-    expect(fileText("helm/templates/_helpers.tpl")).toContain("- secretRef: {name: {{ .Values.existingSecret }}, optional: true}");
+  it("keeps them out of the environment", () => {
+    const templates = fileText("helm/templates/_helpers.tpl") + fileText("helm/templates/deployment.yaml");
+    expect(templates).not.toMatch(/secretRef|secretKeyRef/);
+  });
+
+  it("mounts the Secret that existingSecret names, read-only, where SECRETS_DIR says", () => {
+    const helpers = fileText("helm/templates/_helpers.tpl");
+    expect(helpers).toContain("- {name: SECRETS_DIR, value: /run/secrets/app}");
+    expect(helpers).toContain("- {name: app-secrets, mountPath: /run/secrets/app, readOnly: true}");
+    expect(fileText("helm/templates/deployment.yaml")).toContain(
+      "- {name: app-secrets, secret: {secretName: {{ .Values.existingSecret }}, optional: true, defaultMode: 0400}}",
+    );
     expect(fileText("helm/values.yaml")).toMatch(/^existingSecret: market-data-env$/m);
+  });
+
+  it("gives the files, which are root's, to the group the service runs as", () => {
+    expect(fileText("helm/templates/deployment.yaml")).toMatch(/\(dict "uid" 1000\)[^\n]*\n(\s*#[^\n]*\n)? {8}fsGroup: 1000$/m);
   });
 
   it("refuses the database's connection string, which holds a password, in env", () => {
     type Schema = { properties: { env: { propertyNames: { not: { enum: string[] } } } } };
     const { env } = (JSON.parse(fileText("helm/values.schema.json")) as Schema).properties;
-    expect(env.propertyNames.not.enum).toContain("DATABASE_URL");
+    expect(env.propertyNames.not.enum).toEqual(expect.arrayContaining(["DATABASE_URL", "SECRETS_DIR"]));
   });
 });
 

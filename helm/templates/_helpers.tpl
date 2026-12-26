@@ -62,14 +62,15 @@ runAsGroup: {{ .uid }}
 {{- end }}
 {{- end -}}
 
-{{/* What the service container runs with: port, environment from the ConfigMap and the Secret, probes, limits, hardening, scratch space. */}}
+{{/* What the service container runs with: port, environment from the ConfigMap, the Secret as files, probes, limits, hardening, scratch space. */}}
 {{- define "market-data.containerRuntime" -}}
 ports:
   - {name: http, containerPort: {{ .Values.service.port }}, protocol: TCP}
   - {name: metrics, containerPort: {{ .Values.metrics.port }}, protocol: TCP}
 envFrom:
   - configMapRef: {name: {{ include "market-data.resourceName" . }}}
-  - secretRef: {name: {{ .Values.existingSecret }}, optional: true}
+env:
+  - {name: SECRETS_DIR, value: /run/secrets/app}
 {{- include "market-data.probes" . }}
 resources:
   {{- toYaml .Values.resources | nindent 2 }}
@@ -77,6 +78,7 @@ securityContext:
   {{- include "market-data.containerSecurityContext" . | nindent 2 }}
 volumeMounts:
   - {name: tmp, mountPath: /tmp}
+  - {name: app-secrets, mountPath: /run/secrets/app, readOnly: true}
   # The directory and not a subPath, which would never show an update.
   - {name: runtime, mountPath: {{ include "market-data.runtimeDir" . }}, readOnly: true}
 {{- end -}}

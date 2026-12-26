@@ -193,8 +193,8 @@ sees one file only: keep the status changes of one market together. A line that 
 ## Configuration
 
 Settings come from environment variables, and secrets from files (below). The service refuses to start with a message that names every invalid
-setting, and never prints a value. `DATABASE_URL` holds a password, so in a cluster it comes from the Secret
-`market-data-env`, never from the chart's `env`. The settings marked **runtime** can also change while the service runs. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
+setting, and never prints a value. `DATABASE_URL` holds a password, so in a cluster it is a file of the Secret
+`market-data-env`, never part of the environment or of the chart's `env`. The settings marked **runtime** can also change while the service runs. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -385,7 +385,11 @@ Pod runs exactly the image that was built. The schema of the chart bounds `SHUTD
 `helm lint` and not the rollout.
 
 The chart expects the Secret `market-data-env` with `DATABASE_URL`; `deployments` creates it from the organization
-secret `MARKET_DATA_ENV`.
+secret `MARKET_DATA_ENV`. The chart mounts it read-only at `/run/secrets/app` and sets `SECRETS_DIR` to that folder, so
+the password is not in the process environment, where child processes, `kubectl describe` or a dump would show it. The
+files are read at start only; after a change of the Secret the Pod has to restart. A runtime key placed in the Secret is
+only the value at start: where the runtime file sets it too, the file wins. To see which keys a Pod has (names
+only, never the content): `kubectl exec -n prod deploy/market-data -- ls /run/secrets/app`.
 
 `AUTH_ISSUER` is empty in `helm/values-prod.yaml`. The shared pipeline sets it to `https://<public host>/realms/chance`
 from the organization variable `PUBLIC_HOST`, for the production chart checks and for a release, and a release without
