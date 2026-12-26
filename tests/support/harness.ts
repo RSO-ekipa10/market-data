@@ -37,7 +37,7 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
 
   const metrics = createMetrics({ tenantOf: tenantOfRequest });
   const marketData = createMarketDataMetrics(metrics.registry, ERROR_CODES);
-  const state: { draining: boolean; pingError: Error | null } = { draining: false, pingError: null };
+  const state: { draining: boolean; pingError: Error | null; refused: string[]; untried: string[] } = { draining: false, pingError: null, refused: [], untried: [] };
   const app = buildApp({
     logger: createLogger(options.logLevel ?? "info", logSink),
     metrics,
@@ -45,6 +45,8 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
     health: {
       ping: () => (state.pingError ? Promise.reject(state.pingError) : Promise.resolve()),
       isDraining: () => state.draining,
+      untriedConsumers: () => state.untried,
+      refusedConsumers: () => state.refused,
     },
     isUnavailable: databaseUnavailable,
     auth: { ...identity.auth, ...(options.getKey && { getKey: options.getKey }) },
@@ -70,6 +72,14 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
     /** Makes the ping reject with this error from now on; null repairs it. */
     failPing: (error: Error | null): void => {
       state.pingError = error;
+    },
+    /** Acts as if these consumers were still at their first attempt. */
+    holdConsumers: (names: string[]): void => {
+      state.untried = names;
+    },
+    /** Acts as if the broker refused these consumers. */
+    refuseConsumers: (names: string[]): void => {
+      state.refused = names;
     },
     /** Acts as if SIGTERM arrived and the drain delay is running (false: back to normal). */
     setDraining: (value: boolean): void => {

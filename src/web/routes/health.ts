@@ -7,6 +7,10 @@ export interface HealthChecks {
   ping(): Promise<void>;
   /** True once the process received SIGTERM: readiness then reports 503 while requests in flight complete. */
   isDraining(): boolean;
+  /** The event consumers that are still at their first attempt. */
+  untriedConsumers(): string[];
+  /** The event consumers that the broker has refused since the start (see JetStreamConsumer). */
+  refusedConsumers(): string[];
 }
 
 const UP = { status: "up" } as const;
@@ -22,9 +26,14 @@ export function registerHealthRoutes(app: FastifyInstance, checks: HealthChecks)
   app.get("/health/live", probe, () => UP);
 
   // Not ready while draining, so the load balancer drops the pod before the server closes (the drain delay in
-  // shutdown.ts), and not ready while the ping fails.
+  // shutdown.ts), and not ready while the ping fails or a consumer's first attempt has not ended. A broker that is away
+  // changes nothing after that attempt, one that refuses this version's consumers does: such a version would answer with data that never changes, so the one before goes on.
   app.get("/health/ready", probe, async (request) => {
     if (checks.isDraining()) throw new HttpError(503, "shutting_down", "The service is shutting down");
+    const untried = checks.untriedConsumers();
+    if (untried.length > 0) throw new HttpError(503, "not_ready", `The consumers ${untried.join(", ")} have not been tried yet`);
+    const refused = checks.refusedConsumers();
+    if (refused.length > 0) throw new HttpError(503, "not_ready", `The broker refuses the consumers ${refused.join(", ")}`);
     // try/catch rather than .catch(): a ping that throws before returning a promise is a 503 too, not a 500.
     try {
       await checks.ping();

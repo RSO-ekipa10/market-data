@@ -126,6 +126,24 @@ describe("health probes", () => {
     expect((await call(h, "GET", "/health/startup")).status).toBe(200);
   });
 
+  it("say not ready (503) while the broker refuses a consumer, by its name; liveness stays, a restart would not help", async () => {
+    h.refuseConsumers(["markets"]);
+    const answer = await call(h, "GET", "/health/ready");
+    expect(answer.status).toBe(503);
+    expect(answer.body).toMatchObject({ code: "not_ready", detail: "The broker refuses the consumers markets" });
+    expect((await call(h, "GET", "/health/live")).status).toBe(200);
+  });
+
+  it("say not ready (503) until the first attempt of every consumer has ended", async () => {
+    h.refuseConsumers([]);
+    h.holdConsumers(["trading"]);
+    const answer = await call(h, "GET", "/health/ready");
+    expect(answer.status).toBe(503);
+    expect(answer.body).toMatchObject({ code: "not_ready", detail: "The consumers trading have not been tried yet" });
+    h.holdConsumers([]);
+    expect((await call(h, "GET", "/health/ready")).status).toBe(200);
+  });
+
   it("say not ready (503) when the ping throws instead of rejecting", async () => {
     const app = createBaseApp({ logger: createLogger("silent"), bodyLimit: 1024 });
     registerHealthRoutes(app, {
@@ -133,6 +151,8 @@ describe("health probes", () => {
         throw new Error("pool is closed");
       },
       isDraining: () => false,
+      untriedConsumers: () => [],
+      refusedConsumers: () => [],
     });
     const answer = await app.inject({ method: "GET", url: "/health/ready" });
     await app.close();

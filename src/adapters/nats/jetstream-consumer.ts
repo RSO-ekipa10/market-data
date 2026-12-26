@@ -48,6 +48,10 @@ export interface JetStreamConsumerOptions {
 
 const apiCodeOf = (error: unknown): number | null => (error instanceof JetStreamApiError ? error.apiError().err_code : null);
 
+/** The broker is there and does not take what this version asks for. With a 5xx it is only busy or still starting. */
+const isRefusal = (error: unknown): boolean =>
+  error instanceof JetStreamApiError && error.apiError().err_code !== JetStreamApiCodes.StreamNotFound && error.apiError().code < 500;
+
 /**
  * A durable pull consumer (ADR-053), created or brought to these settings on every connect. It starts at the oldest
  * message the stream still holds, and the broker never drops one.
@@ -62,8 +66,26 @@ export class JetStreamConsumer {
   private stopping = false;
   private messages: ConsumerMessages | null = null;
   private wake: (() => void) | null = null;
+  private outcome: "read" | "refused" | "failed" | null = null;
 
   constructor(private readonly options: JetStreamConsumerOptions) {}
+
+  get name(): string {
+    return this.options.spec.name;
+  }
+
+  /** Whether the first attempt to read has yet to end: until then nobody knows that the broker does not refuse it. */
+  untried(): boolean {
+    return this.outcome === null;
+  }
+
+  /**
+   * Whether the broker has refused it since the start and it has not read once: a fault of this version, which must not
+   * take the place of one that reads. Once it has read, this stays false, whatever comes later.
+   */
+  refused(): boolean {
+    return this.outcome === "refused";
+  }
 
   /** Returns at once and never throws. */
   start(): void {
@@ -90,6 +112,8 @@ export class JetStreamConsumer {
       try {
         await this.consume();
       } catch (error) {
+        if (isRefusal(error) && this.outcome !== "read") this.outcome = "refused";
+        else this.outcome ??= "failed";
         const missing = apiCodeOf(error) === JetStreamApiCodes.StreamNotFound;
         const what = missing ? `The ${spec.stream} stream does not exist yet` : `The ${spec.stream} consumer failed`;
         logger.warn({ ...fields, err: error }, `${what}; trying again`);
@@ -111,6 +135,7 @@ export class JetStreamConsumer {
     this.messages = messages;
     // stop() may have run during the setup, when there was nothing to stop yet.
     if (this.stopping) messages.stop();
+    this.outcome = "read";
     logger.info({ consumer: spec.name, stream: spec.stream }, "Consuming events");
     try {
       for await (const message of messages) {
