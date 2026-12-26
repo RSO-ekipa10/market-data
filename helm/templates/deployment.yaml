@@ -8,7 +8,7 @@ spec:
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      # Never a third Pod: each may hold 5 connections, and the database role is allowed 10 (ADR-063). With one Pod
+      # Never a third Pod that serves: each may hold 5 connections, and the database role is allowed 10 (ADR-063). With one Pod
       # the old one therefore stops before the new one is ready.
       maxSurge: 0
       maxUnavailable: 1
