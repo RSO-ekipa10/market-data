@@ -1,8 +1,9 @@
 # Defaults that suit a local cluster; values-dev.yaml and values-prod.yaml override them. The pipeline passes
 # image.repository, image.tag (sha-<commit>) and image.digest with --set-string. Secrets never belong in values.
 
-# Environment variables that hold secrets come from this Secret, which the repository deployments creates (the chart renders
-# without it): DATABASE_URL, the PostgreSQL connection string with its login.
+# The Secret with the secret settings, mounted as one file per key at /run/secrets/app and never passed as environment
+# variables: DATABASE_URL, the PostgreSQL connection string with its login. The repository deployments creates it (the
+# chart renders without it).
 existingSecret: market-data-env
 
 # Non-secret startup settings, all strings, rendered into a ConfigMap. The environment is read at start, so a change

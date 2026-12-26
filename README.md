@@ -148,7 +148,7 @@ Run `replay` once after the update if one arrived before all Pods were new.
 
 ## Commands
 
-A command needs the built code (`npm run build`) and `DATABASE_URL`. It reports on stdout in JSON lines and
+A command needs the built code (`npm run build`) and `DATABASE_URL`, from the environment or a file of `SECRETS_DIR`. It reports on stdout in JSON lines and
 logs warnings to stderr. It exits with `64` and a usage line for a wrong command line, and with `1` when something
 failed.
 
@@ -192,12 +192,13 @@ sees one file only: keep the status changes of one market together. A line that 
 
 ## Configuration
 
-Settings come from environment variables. The service refuses to start with a message that names every invalid
-setting, and never prints a value. `DATABASE_URL` holds a password, so in a cluster it comes from the Secret
-`market-data-env`, never from the chart's `env`. The settings marked **runtime** can also change while the service runs. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
+Settings come from environment variables, and secrets from files (below). The service refuses to start with a message that names every invalid
+setting, and never prints a value. `DATABASE_URL` holds a password, so in a cluster it is a file of the Secret
+`market-data-env`, never part of the environment or of the chart's `env`. The settings marked **runtime** can also change while the service runs. The source of truth is [`src/config.ts`](src/config.ts) with `tests/config.test.ts`.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `SECRETS_DIR` | none | The folder of the mounted Secret, one file per setting, the file's name the variable's. A file wins over the environment; the files are read once, at start |
 | `APP_ENV` | `production` | Lowercase letters, digits and dashes. `local` is a run on a developer machine (no drain delay on shutdown); a deployment never uses it |
 | `PORT` | `8080` | The HTTP port: the API and the health probes (1 to 65535) |
 | `METRICS_PORT` | `9464` | Port of the listener that serves `GET /metrics`, 1 to 65535, never the same as `PORT` (see "Metrics") |
@@ -353,7 +354,7 @@ The prod values render the NetworkPolicy too.
 | `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details; in `graphql`, the GraphQL endpoint with its resolvers, errors and limits | the domain, the use cases |
 | `src/main.ts` | Composition root: configuration, logger, store, consumers, web application, shutdown | everything |
 | `src/replay.ts`, `src/replay-run.ts`, `src/backfill.ts`, `src/backfill-run.ts`, `src/parked.ts`, `src/parked-run.ts`, `src/command-line.ts`, `src/command-store.ts` | The commands: entries, loops (tested without a database), arguments and exit codes, the database connection | everything |
-| `src/config.ts`, `src/shutdown.ts` | Typed configuration and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
+| `src/config.ts`, `src/secret-files.ts`, `src/shutdown.ts` | Typed configuration, the secret files and the shutdown sequence (its steps are passed in, so it is tested with fake timers) | the logger port |
 | `helm` | Chart with dev and prod values, the runtime ConfigMap and a `helm test` smoke test | |
 
 Imports point inward (ADR-001): the lint fails when an inner layer imports an outer one.
@@ -384,7 +385,11 @@ Pod runs exactly the image that was built. The schema of the chart bounds `SHUTD
 `helm lint` and not the rollout.
 
 The chart expects the Secret `market-data-env` with `DATABASE_URL`; `deployments` creates it from the organization
-secret `MARKET_DATA_ENV`.
+secret `MARKET_DATA_ENV`. The chart mounts it read-only at `/run/secrets/app` and sets `SECRETS_DIR` to that folder, so
+the password is not in the process environment, where child processes, `kubectl describe` or a dump would show it. The
+files are read at start only; after a change of the Secret the Pod has to restart. A runtime key placed in the Secret is
+only the value at start: where the runtime file sets it too, the file wins. To see which keys a Pod has (names
+only, never the content): `kubectl exec -n prod deploy/market-data -- ls /run/secrets/app`.
 
 `AUTH_ISSUER` is empty in `helm/values-prod.yaml`. The shared pipeline sets it to `https://<public host>/realms/chance`
 from the organization variable `PUBLIC_HOST`, for the production chart checks and for a release, and a release without

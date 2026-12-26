@@ -121,11 +121,11 @@
     },
     "env": {
       "type": "object",
-      "description": "Non-secret startup settings, all values strings. PORT, METRICS_PORT and RUNTIME_CONFIG_FILE are rendered by the chart, the runtime keys come from runtime, DATABASE_URL belongs in the Secret. APP_ENV=local is for a developer machine and must not be used in a cluster.",
+      "description": "Non-secret startup settings, all values strings. PORT, METRICS_PORT and RUNTIME_CONFIG_FILE are rendered by the chart, the runtime keys come from runtime, DATABASE_URL belongs in the Secret, and the chart itself says where that is mounted (SECRETS_DIR). APP_ENV=local is for a developer machine and must not be used in a cluster.",
       "propertyNames": {
         "pattern": "^[A-Z][A-Z0-9_]*$",
         "not": {
-          "enum": ["PORT", "METRICS_PORT", "DATABASE_URL", "RUNTIME_CONFIG_FILE", "LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"]
+          "enum": ["PORT", "METRICS_PORT", "DATABASE_URL", "SECRETS_DIR", "RUNTIME_CONFIG_FILE", "LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"]
         }
       },
       "required": ["NATS_URL", "AUTH_JWKS_URL", "AUTH_ISSUER", "AUTH_AUDIENCE"],
