@@ -1,5 +1,5 @@
 # Node.js base, pinned by tag and digest; the major version follows "engines" in package.json.
-FROM node:24.22.2-trixie-slim@sha256:0820eaa85e07d0490446dd01d14707e17e6108a36988cf374899cd057eb3812d AS base
+FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS base
 WORKDIR /app
 COPY package.json package-lock.json ./
 
@@ -17,6 +17,9 @@ RUN npm run build
 # Final image: no compiler, no dev dependencies, no npm cache.
 FROM base AS runtime
 ENV NODE_ENV=production
+# The service runs on node alone: npm, npx, corepack and yarn stay out of the image that runs.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+  /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 COPY --from=prod-deps /app/node_modules ./node_modules
 # The service, and the commands an operator runs beside it (dist/replay.js, backfill.js and parked.js).
 COPY --from=build /app/dist ./dist
