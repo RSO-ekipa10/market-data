@@ -1,5 +1,5 @@
-# "helm test" runs this after each deploy: a failed request to the readiness endpoint through the Service makes the
-# pipeline roll the release back. Only the health path is called, so no token is involved.
+# Runs after every release: when the readiness endpoint does not answer through the Service, the version is taken back.
+# Only the health path is called, so no token is involved.
 {{- $service := include "market-data.resourceName" . }}
 apiVersion: v1
 kind: Pod
@@ -7,6 +7,9 @@ metadata:
   annotations:
     helm.sh/hook: test
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    # Argo CD skips Helm's test hooks, so it gets its own: after every sync, and a failure fails the sync.
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
   labels:
     {{- include "market-data.labels" . | nindent 4 }}
     app.kubernetes.io/component: smoke-test
@@ -17,7 +20,8 @@ spec:
   containers:
     - image: {{ .Values.smokeTest.image }}
       name: smoke-test
-      command: [wget, -q, -T, "5", -O, "-", {{ printf "http://%s:%v%s" $service .Values.service.port .Values.probes.readiness.path | quote }}]
+      # The network rules of a new Pod take a moment to apply, so its first connection may be refused.
+      command: [sh, -c, 'for attempt in 1 2 3 4 5; do wget -q -T 5 -O - "$0" && exit 0; sleep 2; done; exit 1', {{ printf "http://%s:%v%s" $service .Values.service.port .Values.probes.readiness.path | quote }}]
       securityContext:
         {{- include "market-data.containerSecurityContext" . | nindent 8 }}
       resources: {limits: {memory: 32Mi}, requests: {cpu: 10m, memory: 16Mi}}
