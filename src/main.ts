@@ -15,7 +15,7 @@ import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig, runtimeKeysInEnv } from "./config.js";
 import type { Config } from "./config.js";
 import { createLogger } from "./logger.js";
-import { createShutdown, registerShutdownSignals } from "./shutdown.js";
+import { createShutdown, exitWhileStarting, registerShutdownSignals } from "./shutdown.js";
 import type { ProjectionMeter } from "./usecases/ports/metrics.js";
 import type { Logger } from "./usecases/ports/runtime.js";
 import type { Store } from "./usecases/ports/store.js";
@@ -87,6 +87,7 @@ function configOrExit(): Config {
 async function start(): Promise<void> {
   const config = configOrExit();
   const logger = createLogger(config.logLevel);
+  const started = exitWhileStarting(process, logger, (code) => process.exit(code));
   logger.info({ appEnv: config.appEnv }, "Starting market-data");
 
   const runtime = new RuntimeConfig({
@@ -128,12 +129,20 @@ async function start(): Promise<void> {
   const local = config.isLocal && config.natsUrl === null ? { provisionTenant: new ProvisionTenant(deps), recordEvent: new RecordEvent({ ...deps, meter: marketData.projection }) } : undefined;
   if (local) logger.warn({}, "POST /local/events takes events in place of the broker (APP_ENV=local)");
 
+  // Started once the server listens; readiness asks them.
+  const consumers = buildConsumers(config.natsUrl, store, marketData.projection, logger);
+
   const { jwksUrl, issuer, audience, rolesClaim, tenantClaim } = config.auth;
   const app = buildApp({
     logger,
     metrics,
     onGraphqlError: marketData.graphqlError,
-    health: { ping: () => store.ping(), isDraining: () => draining },
+    health: {
+      ping: () => store.ping(),
+      isDraining: () => draining,
+      untriedConsumers: () => consumers.filter((consumer) => consumer.untried()).map((consumer) => consumer.name),
+      refusedConsumers: () => consumers.filter((consumer) => consumer.refused()).map((consumer) => consumer.name),
+    },
     isUnavailable: databaseUnavailable,
     auth: { issuer, audience, rolesClaim, tenantClaim, getKey: createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) },
     local,
@@ -149,7 +158,6 @@ async function start(): Promise<void> {
   await app.listen({ host: "0.0.0.0", port: config.port });
   logger.info({ port: config.port }, "Listening");
 
-  const consumers = buildConsumers(config.natsUrl, store, marketData.projection, logger);
   for (const consumer of consumers) consumer.start();
   const inboxPurge = new InboxPurge({ inbox: store.direct.inbox, clock: systemClock, logger });
   inboxPurge.start();
@@ -180,6 +188,7 @@ async function start(): Promise<void> {
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );
   registerShutdownSignals(shutdown);
+  started();
 }
 
 start().catch((error: unknown) => {

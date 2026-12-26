@@ -228,7 +228,8 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `RUNTIME_CONFIG_POLL_MS` | `10000` | How often it is read again, 1000 to 3600000 |
 
 At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
-answers `503` while the database does not respond. A read that meets a database that is away or too busy, as while
+answers `503` while the database does not respond, until the first attempt to take each consumer has ended (a broker
+that is away ends it too), and while the broker refuses a consumer of a version that has not read yet, so that such a version never takes the place of one that reads. A read that meets a database that is away or too busy, as while
 PostgreSQL restarts, answers `503 database_unavailable` with `Retry-After`, in GraphQL as an error with that code.
 A statement gets 5 s: PostgreSQL ends it then, and when it says nothing at all the service gives up a second later and
 closes the connection. The migrations of the start have no such limit; a single tenant's, at its first use or its
