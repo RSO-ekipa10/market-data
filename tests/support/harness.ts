@@ -3,6 +3,7 @@ import { Writable } from "node:stream";
 import { DEFAULT_GRAPHQL_LIMITS } from "../../src/config.js";
 import { createMarketDataMetrics } from "../../src/adapters/metrics/market-data-metrics.js";
 import { createMetrics } from "../../src/adapters/metrics/metrics.js";
+import { databaseUnavailable } from "../../src/adapters/postgres/unavailable.js";
 import { createLogger } from "../../src/logger.js";
 import { GetHistory } from "../../src/usecases/get-history.js";
 import { GetMarket } from "../../src/usecases/get-market.js";
@@ -45,6 +46,7 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
       ping: () => (state.pingError ? Promise.reject(state.pingError) : Promise.resolve()),
       isDraining: () => state.draining,
     },
+    isUnavailable: databaseUnavailable,
     auth: { ...identity.auth, ...(options.getKey && { getKey: options.getKey }) },
     graphql: { introspection: false, ...DEFAULT_GRAPHQL_LIMITS, ...options.graphql },
     ...(options.local && { local: { provisionTenant: core.provisioning, recordEvent: core.recording } }),

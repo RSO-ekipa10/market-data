@@ -6,6 +6,7 @@ import Fastify from "fastify";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { Logger as PinoLogger } from "pino";
 import { frameworkErrorHandler, noStoreForApi, registerProblemHandlers } from "./problems.js";
+import type { IsUnavailable } from "./problems.js";
 
 export interface RegisteredRoute {
   method: string;
@@ -85,7 +86,7 @@ function correlateRequests(app: FastifyInstance): void {
  * The application without routes: request ids, correlation, strict validation, problem details, the no-store header
  * of the API and the route list for the contract tests. buildApp adds the routes.
  */
-export function createBaseApp(options: { logger: PinoLogger; bodyLimit: number }): FastifyInstance {
+export function createBaseApp(options: { logger: PinoLogger; bodyLimit: number; isUnavailable?: IsUnavailable }): FastifyInstance {
   // Widened from pino's Logger: the instance type is not tied to one logger implementation.
   const loggerInstance: FastifyBaseLogger = options.logger;
   const app: FastifyInstance = Fastify({
@@ -109,6 +110,6 @@ export function createBaseApp(options: { logger: PinoLogger; bodyLimit: number }
     done(null, payload);
   });
 
-  registerProblemHandlers(app);
+  registerProblemHandlers(app, options.isUnavailable);
   return app;
 }

@@ -9,6 +9,7 @@ import type { JetStreamConsumerOptions } from "./adapters/nats/jetstream-consume
 import { handleMarketMessage, handleTenantMessage } from "./adapters/nats/message-handlers.js";
 import { runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { RuntimeConfig } from "./adapters/runtime-config.js";
 import { systemClock } from "./adapters/system.js";
 import { ConfigError, loadConfig, runtimeKeysInEnv } from "./config.js";
@@ -127,6 +128,7 @@ async function start(): Promise<void> {
     metrics,
     onGraphqlError: marketData.graphqlError,
     health: { ping: () => store.ping(), isDraining: () => draining },
+    isUnavailable: databaseUnavailable,
     auth: { issuer, audience, rolesClaim, tenantClaim, getKey: createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) },
     local,
     graphql: config.graphql,

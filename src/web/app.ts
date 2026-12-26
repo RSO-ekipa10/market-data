@@ -4,6 +4,7 @@ import type { GraphqlSettings } from "../usecases/ports/runtime.js";
 import { authenticate } from "./auth.js";
 import type { AuthOptions } from "./auth.js";
 import { createBaseApp } from "./context.js";
+import type { IsUnavailable } from "./problems.js";
 import { registerGraphqlEndpoint } from "./graphql/endpoint.js";
 import { registerHealthRoutes, type HealthChecks } from "./routes/health.js";
 import { registerLocalEventRoutes, type LocalEventUseCases } from "./routes/local-events.js";
@@ -12,6 +13,8 @@ import { registerMarketRoutes, type ReadUseCases } from "./routes/markets.js";
 export interface WebDeps {
   logger: PinoLogger;
   health: HealthChecks;
+  /** Whether an error is the database out of reach: a 503 then, not a 500. */
+  isUnavailable: IsUnavailable;
   auth: AuthOptions;
   useCases: ReadUseCases;
   graphql: GraphqlSettings;
@@ -27,13 +30,13 @@ export interface WebDeps {
 const MAX_BODY_BYTES = 16_384;
 
 /** Assembles the application without starting it; tests drive it through app.inject. */
-export function buildApp({ logger, health, auth, useCases, graphql, metrics, onGraphqlError = () => {}, local }: WebDeps): FastifyInstance {
-  const app = createBaseApp({ bodyLimit: MAX_BODY_BYTES, logger });
+export function buildApp({ logger, health, isUnavailable, auth, useCases, graphql, metrics, onGraphqlError = () => {}, local }: WebDeps): FastifyInstance {
+  const app = createBaseApp({ bodyLimit: MAX_BODY_BYTES, logger, isUnavailable });
   metrics?.attach(app);
   registerHealthRoutes(app, health);
   const authenticateUser = authenticate(auth);
   registerMarketRoutes(app, useCases, authenticateUser);
-  registerGraphqlEndpoint(app, useCases, authenticateUser, graphql, onGraphqlError);
+  registerGraphqlEndpoint(app, useCases, authenticateUser, graphql, onGraphqlError, isUnavailable);
   if (local) registerLocalEventRoutes(app, local, authenticateUser);
   return app;
 }
