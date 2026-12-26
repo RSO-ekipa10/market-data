@@ -5,7 +5,7 @@ export const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 /** The stages of a shutdown. The composition root passes the real ones, the tests record fakes. */
 export type ShutdownSteps = {
-  /** Flips readiness to 503. The service goes on answering requests. */
+  /** Flips readiness to 503 and lets no look through the schemas begin. The service goes on answering requests. */
   drain: () => void;
   /** Stops accepting connections and lets requests in flight finish. */
   closeServer: () => Promise<void>;
@@ -17,7 +17,7 @@ export type ShutdownSteps = {
   stopRuntimeConfig: () => Promise<void>;
   /** Disconnects from the message broker when there is one. */
   closeEvents: () => Promise<void>;
-  /** Ends the database pool when there is one. */
+  /** Ends the last work on the schemas and the database pool, when there is one. */
   closeDatabase: () => Promise<void>;
 };
 

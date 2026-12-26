@@ -109,6 +109,12 @@ export function frameworkErrorHandler(error: FastifyError, request: Request, rep
   request.server.recordFrameworkError?.(request, reply);
 }
 
+/** Whether an error of a use case is the database out of reach or too busy; src/main.ts passes the real check. */
+export type IsUnavailable = (error: unknown) => boolean;
+
+const DATABASE_RETRY_SECONDS = 5;
+const never: IsUnavailable = () => false;
+
 /** What an error means to a caller: the single mapping from an error to a status and a stable code. */
 export interface ErrorDescription {
   /** True for an error nobody anticipated: the caller gets a fixed text and the service logs the error. */
@@ -148,7 +154,7 @@ function describeInvalidRequest(error: FastifyError): ErrorDescription {
   return { unexpected: false, status: 400, code: "validation_failed", detail: `The request is invalid: ${summary}`, headers: {}, details: {}, errors };
 }
 
-export function describeError(error: FastifyError | HttpError | UseCaseError): ErrorDescription {
+export function describeError(error: FastifyError | HttpError | UseCaseError, isUnavailable = never): ErrorDescription {
   if (error instanceof UseCaseError) return describeUseCaseError(error);
   if (error instanceof HttpError) {
     const { status, code, headers } = error;
@@ -157,6 +163,10 @@ export function describeError(error: FastifyError | HttpError | UseCaseError): E
   if (error.validation) return describeInvalidRequest(error);
   const status = statusOf(error);
   if (status < 400 || status >= 500) {
+    // Every route only reads, so asking again is always safe.
+    if (isUnavailable(error)) {
+      return describeUseCaseError(new Unavailable("database_unavailable", DATABASE_RETRY_SECONDS, "The data cannot be read just now; try again shortly"));
+    }
     return {
       unexpected: true,
       status: 500,
@@ -169,16 +179,23 @@ export function describeError(error: FastifyError | HttpError | UseCaseError): E
   return { unexpected: false, status, code: "bad_request", headers: {}, detail: error.message, details: {} };
 }
 
+/** What the service's log gets about a failed request; the caller's answer says no more than its code. */
+export function logFailure(log: Request["log"], { unexpected, code }: ErrorDescription, error: unknown): void {
+  if (unexpected) log.error({ err: error }, "Unhandled error");
+  else if (code === "database_unavailable") log.warn({ err: error }, "The database is unavailable");
+}
+
 /** The answer for a path or method that no route serves; a problem like every other answer of the API. */
 export function notFoundHandler(request: Request, reply: Reply): Reply {
   return sendProblem(reply, toProblem(request, { status: 404, code: "not_found", detail: "No such resource" }));
 }
 
-export function registerProblemHandlers(app: FastifyInstance): void {
+export function registerProblemHandlers(app: FastifyInstance, isUnavailable?: IsUnavailable): void {
   app.setNotFoundHandler(notFoundHandler);
   app.setErrorHandler((error: FastifyError | HttpError | UseCaseError, request, reply) => {
-    const { headers, unexpected, ...input } = describeError(error);
-    if (unexpected) request.log.error({ err: error }, "Unhandled error");
-    return sendProblem(reply, toProblem(request, input), headers);
+    const described = describeError(error, isUnavailable);
+    logFailure(request.log, described, error);
+    const { status, code, detail, details, errors } = described;
+    return sendProblem(reply, toProblem(request, { status, code, detail, details, errors }), described.headers);
   });
 }

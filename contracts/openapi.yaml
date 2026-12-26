@@ -355,6 +355,7 @@ components:
         Ask again after `Retry-After`. `identity_provider_unavailable`: the signing keys cannot be fetched.
         `tenant_not_ready`: the tenant is still being set up here, or its schema cannot be upgraded just now.
         `history_paused`: the history is switched off.
+        `database_unavailable`: the database is out of reach or too busy.
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:
@@ -385,6 +386,14 @@ components:
                 detail: The token cannot be checked just now; try again shortly
                 instance: /v1/market-data/markets
                 code: identity_provider_unavailable
+            database_unavailable:
+              value:
+                type: urn:chance:problem:database-unavailable
+                title: Service Unavailable
+                status: 503
+                detail: The data cannot be read just now; try again shortly
+                instance: /v1/market-data/markets
+                code: database_unavailable
     NotReady:
       description: The database does not answer (`not_ready`) or the service is stopping (`shutting_down`)
       content:

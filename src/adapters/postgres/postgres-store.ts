@@ -14,6 +14,7 @@ import type { ServiceData, Store, TenantData, TenantDirectory, TenantStore } fro
 import type { VersionRecord, VersionRegistry } from "../../usecases/ports/versions.js";
 import { TenantNotReady } from "../../usecases/errors.js";
 import { withClient } from "./connection.js";
+import { connectionSilent } from "./unavailable.js";
 import { MIGRATIONS_DIRS, isLockTimeout, provisionTenantSchema, upgradeTenantSchema } from "./migrate.js";
 import type { MigrationFolders } from "./migrate.js";
 
@@ -25,6 +26,10 @@ type Ground = { db: Db; inTransaction: boolean };
 
 /** First key of a tenant's projection lock, the second being a hash of its schema name. */
 const PROJECTION_LOCK_CLASS = 747;
+/** A live writer's wait while a replay compares two versions. Under the 30 s after which the broker delivers again. */
+const WRITER_LOCK_WAIT_MS = 22_000;
+/** Old inbox entries go in batches, so that no statement over a long backlog runs into the pool's limit. */
+const INBOX_PURGE_BATCH = 5000;
 
 const quiet: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -57,7 +62,14 @@ function inboxOver(db: Db): Inbox {
       return affected(written) === 1;
     },
     async forgetBefore(time) {
-      return affected(await db.query("DELETE FROM shared.inbox WHERE processed_at < $1", [time]));
+      let total = 0;
+      for (;;) {
+        const deleted = affected(
+          await db.query("DELETE FROM shared.inbox WHERE ctid = ANY (ARRAY(SELECT ctid FROM shared.inbox WHERE processed_at < $1 LIMIT $2))", [time, INBOX_PURGE_BATCH]),
+        );
+        total += deleted;
+        if (deleted < INBOX_PURGE_BATCH) return total;
+      }
     },
   };
 }
@@ -173,9 +185,9 @@ function versionsOver(ground: Ground, schema: string): VersionRegistry {
   const highest = `(SELECT coalesce(max(position), 0) FROM ${schema}.consumed_events)`;
 
   // A statement of its own: a statement sees what was committed when it began, which is before it got a lock.
-  async function lock(mode: "pg_advisory_xact_lock" | "pg_advisory_xact_lock_shared"): Promise<void> {
+  async function lock(): Promise<void> {
     needTransaction(ground);
-    await db.query(`SELECT ${mode}($1, hashtext($2))`, [PROJECTION_LOCK_CLASS, schema]);
+    await db.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [PROJECTION_LOCK_CLASS, schema]);
   }
 
   const list = async (): Promise<VersionRecord[]> =>
@@ -184,7 +196,16 @@ function versionsOver(ground: Ground, schema: string): VersionRegistry {
   return {
     list,
     async writeTargets() {
-      await lock("pg_advisory_xact_lock_shared");
+      needTransaction(ground);
+      // Longer than the pool's limit, which is set twice, in the server and in pg, so this one wait lifts both.
+      const wait = {
+        text: "SELECT pg_advisory_xact_lock_shared($1, hashtext($2))",
+        values: [PROJECTION_LOCK_CLASS, schema],
+        query_timeout: WRITER_LOCK_WAIT_MS + 1000,
+      };
+      await db.query(`SET LOCAL statement_timeout = ${WRITER_LOCK_WAIT_MS}`);
+      await db.query(wait);
+      await db.query("SET LOCAL statement_timeout TO DEFAULT");
       const found = await db.query<{ version: number; state: string }>(`SELECT version, state FROM ${table} WHERE state <> 'retired'`);
       const versionIn = (state: string) => found.rows.find((row) => row.state === state)?.version;
       const active = versionIn("active");
@@ -192,7 +213,7 @@ function versionsOver(ground: Ground, schema: string): VersionRegistry {
       return { active, building: versionIn("building") ?? null };
     },
     async holdWriters() {
-      await lock("pg_advisory_xact_lock");
+      await lock();
       return list();
     },
     async startBuild(now) {
@@ -202,7 +223,7 @@ function versionsOver(ground: Ground, schema: string): VersionRegistry {
       await db.query(`LOCK TABLE ${schema}.consumed_events IN EXCLUSIVE MODE`);
       // A batch holds this until its progress is committed; without it a restart could be overwritten by that progress.
       // Taken second, as live writers append before they take their share of it.
-      await lock("pg_advisory_xact_lock");
+      await lock();
       const [building] = (await db.query<CheckpointColumns>(`SELECT * FROM ${table} WHERE state = 'building'`)).rows;
       const start = buildStartFor(building && { unreadableEvents: exact(building.unreadable_events) });
       if (start === "resumed") return { record: recordOf(building!), start };
@@ -547,8 +568,9 @@ export class PostgresStore implements Store {
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        // If the rollback fails too, the connection is gone or in an unknown state.
-        await client.query("ROLLBACK").catch(discard);
+        // A silent server would let the rollback wait as well; closing the connection rolls back too. If the rollback
+        // fails, the connection is gone or in an unknown state.
+        if (!connectionSilent(error)) await client.query("ROLLBACK").catch(discard);
         throw error;
       }
     });
@@ -558,9 +580,31 @@ export class PostgresStore implements Store {
 /**
  * The connection pool. A server that drops an idle connection makes the pool emit "error", which would end the
  * process if nobody listened; here it is logged and the pool connects again when it is next needed.
+ *
+ * A connection that cannot be had within 3 s fails the request, and so does a statement after `statementTimeoutMs`.
+ * The server ends it, and pg itself a second later when the server says nothing at all (it hangs, or the network to it
+ * is gone). A transaction nobody goes on with ends too.
  */
-export function createPool(connectionString: string, max: number, logger: Logger = quiet): pg.Pool {
-  const pool = new pg.Pool({ connectionString, max, connectionTimeoutMillis: 3000, idleTimeoutMillis: 30_000 });
+export function createPool(connectionString: string, max: number, logger: Logger = quiet, statementTimeoutMs = 5000): pg.Pool {
+  return listened(
+    new pg.Pool({
+      connectionString,
+      max,
+      connectionTimeoutMillis: 3000,
+      idleTimeoutMillis: 30_000,
+      statement_timeout: statementTimeoutMs,
+      query_timeout: statementTimeoutMs + 1000,
+      idle_in_transaction_session_timeout: Math.max(10_000, 2 * statementTimeoutMs),
+    }),
+    logger,
+  );
+}
+
+/** One connection without those limits: a migration, or the wait for another instance's, may take longer. */
+export const createMigrationPool = (connectionString: string, logger: Logger = quiet): pg.Pool =>
+  listened(new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 3000 }), logger);
+
+function listened(pool: pg.Pool, logger: Logger): pg.Pool {
   pool.on("error", (error) => logger.warn({ err: error }, "An idle database connection failed"));
   return pool;
 }

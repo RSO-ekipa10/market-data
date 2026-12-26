@@ -7,7 +7,8 @@ import type { MercuriusOptions } from "mercurius";
 import type { GraphqlSettings } from "../../usecases/ports/runtime.js";
 import { readingTenant, requireReader } from "../auth.js";
 import type { RequestHook } from "../auth.js";
-import { HttpError, describeError, notFoundHandler } from "../problems.js";
+import { HttpError, describeError, logFailure, notFoundHandler } from "../problems.js";
+import type { IsUnavailable } from "../problems.js";
 import type { ReadUseCases } from "../routes/markets.js";
 import { entryOf, graphqlEntry, queryErrors, syntaxEntry } from "./errors.js";
 import type { ErrorEntry } from "./errors.js";
@@ -57,6 +58,7 @@ export function registerGraphqlEndpoint(
   authenticate: RequestHook,
   settings: GraphqlSettings,
   countError: (code: string) => void,
+  isUnavailable: IsUnavailable,
 ): void {
   // Read now, so that a missing file stops the start.
   const schema = readFileSync(SCHEMA_FILE, "utf8");
@@ -88,14 +90,14 @@ export function registerGraphqlEndpoint(
           const ran = execution.data !== undefined && execution.data !== null ? true : errors.some((error) => error.path !== undefined);
           return {
             statusCode: ran ? 200 : 400,
-            response: { data: ran ? (execution.data ?? null) : undefined, errors: counted(errors.map((error) => graphqlEntry(error, log, hideSuggestions))) },
+            response: { data: ran ? (execution.data ?? null) : undefined, errors: counted(errors.map((error) => graphqlEntry(error, log, hideSuggestions, isUnavailable))) },
           };
         },
       });
 
       scope.setErrorHandler((error: Parameters<typeof describeError>[0], request, reply) => {
-        const described = describeError(error);
-        if (described.unexpected) request.log.error({ err: error }, "Unhandled error");
+        const described = describeError(error, isUnavailable);
+        logFailure(request.log, described, error);
         return reply.code(described.status).headers(described.headers).send({ errors: counted([entryOf(described)]) });
       });
       scope.setNotFoundHandler((request, reply) => {
@@ -117,7 +119,7 @@ export function registerGraphqlEndpoint(
             return reply.code(400).send({ errors: counted([syntaxEntry(error)]) });
           }
           const refuse = (errors: readonly GraphQLError[]) =>
-            reply.code(400).send({ errors: counted(errors.map((error) => graphqlEntry(error, request.log, hideSuggestions))) });
+            reply.code(400).send({ errors: counted(errors.map((error) => graphqlEntry(error, request.log, hideSuggestions, isUnavailable))) });
 
           const tooLarge = selectionLimitError(document);
           if (tooLarge) return refuse([tooLarge]);
