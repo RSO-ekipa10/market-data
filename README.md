@@ -233,15 +233,10 @@ undoes a pause, and is logged.
 
 ### Changing a runtime key in the cluster
 
-Normally with a release, previewed first with the same command and `--dry-run=server`:
-
-```bash
-helm upgrade market-data ./helm -n prod --reuse-values --set-string runtime.<KEY>=<value>
-```
-
-Editing the ConfigMap `market-data-runtime` by hand is for incidents only, for example `HISTORY_ENABLED=false` at once.
-Either way the next deploy from the pipeline renders the values in Git again, so a lasting change goes into
-`helm/values-prod.yaml` through a pull request.
+Argo CD runs the chart, so a key changes in Git: a pull request in the repository
+[`deployments`](https://github.com/RSO-ekipa10/deployments) sets it under `settings` of the service in `apps/values.yaml`, for
+example `"runtime.HISTORY_ENABLED": "false"`. The quotes stay, because the chart takes text only. A change made by hand
+in the cluster is undone.
 
 ## Metrics
 
@@ -369,7 +364,10 @@ one (`vitest.config.ts` says so to the tests).
 ## Delivery
 
 Pull requests run lint, type check, tests with coverage, chart checks and an image build. A merge to `main` builds the
-image once and pushes it to Docker Hub. The steps live in the organization's shared workflow; see
+image once, pushes it to Docker Hub and releases the version: the pipeline writes the commit and the image digest into
+the repository [`deployments`](https://github.com/RSO-ekipa10/deployments), from where Argo CD brings it into the namespace `prod` and runs
+the smoke test of the chart. A version that fails is taken back. To go back by hand, revert the release commit there, or
+run the pipeline here with the older commit; neither undoes a migration. The steps live in the organization's shared workflow; see
 [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). A second workflow,
 [`integration.yml`](.github/workflows/integration.yml), runs the tests against a real PostgreSQL on every pull request
 and on `main`.
@@ -381,22 +379,22 @@ The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080
 the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. With `networkPolicy.enabled`, as in production, it also creates a
 NetworkPolicy: the port then admits only the API gateway and that smoke test, and the metrics port admits only the
 namespace `networkPolicy.metrics.namespace` (`monitoring`), and the Pods reach only PostgreSQL, NATS,
-the identity provider and DNS. The pipeline passes `image.digest`, so a
+the identity provider and DNS. The release carries `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
 
-The chart expects the Secret `market-data-env` with `DATABASE_URL`; the pipeline creates it from the repository secret
-`MARKET_DATA_ENV`.
+The chart expects the Secret `market-data-env` with `DATABASE_URL`; `deployments` creates it from the organization
+secret `MARKET_DATA_ENV`.
 
 `AUTH_ISSUER` is empty in `helm/values-prod.yaml`. The shared pipeline sets it to `https://<public host>/realms/chance`
-from the organization variable `PUBLIC_HOST`, for the production chart checks and for a deploy, and a deploy without the
-variable stops. A pull request that gets no organization variables, as from Dependabot or a fork, checks the chart with a
+from the organization variable `PUBLIC_HOST`, for the production chart checks and for a release, and a release without
+the variable stops. A pull request that gets no organization variables, as from Dependabot or a fork, checks the chart with a
 stand-in host.
 
 ## Follow-ups
 
 - **What it needs to run.** PostgreSQL with the database and the login role `market_data`, which owns it, and the
-  secret `MARKET_DATA_ENV`; NATS with JetStream; tenants, markets and trading, which publish the streams; the identity
+  organization secret `MARKET_DATA_ENV`; NATS with JetStream; tenants, markets and trading, which publish the streams; the identity
   provider, and a gateway that forwards `/v1/market-data`.
 - **Backfill exports.** Needed only when this service goes live later than the streams keep their messages: the
   publishers would have to export their past events (see "State older than the streams").
@@ -405,4 +403,3 @@ stand-in host.
 - **Clients.** The web app does not call the API yet. Its tokens have to carry the organization and its groups.
 - **NetworkPolicy.** It takes effect only in a cluster with a network policy engine, and the labels in `networkPolicy`
   have to match the gateway's Pods and the shared PostgreSQL, NATS and identity Pods: check them against the cluster.
-- **Delivery.** The pipeline does not deploy yet (`deploy: false`); the secret has to exist before the first deploy.
