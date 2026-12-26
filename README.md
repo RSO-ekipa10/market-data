@@ -99,7 +99,8 @@ Three durable JetStream consumers named `market-data` read the streams from the 
 
 A message is acknowledged after the database commit. One that fails is delivered again after 5 seconds, and on its
 twentieth failed delivery it is parked; one that no delivery could store is parked at once. A failure because the
-database was busy or away never parks, however often the event was delivered. A parked message goes to
+database was busy or away never parks, however often the event was delivered, but it counts as a delivery: after a long
+outage the first failure of another kind parks the event. A parked message goes to
 `shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
 does not exist yet is waited for. The inbox of processed event ids is purged after 31 days, a day more than the
 publishers keep their messages.
@@ -229,7 +230,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 
 At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
 answers `503` while the database does not respond, until the first attempt to take each consumer has ended (a broker
-that is away ends it too), and while the broker refuses a consumer of a version that has not read yet, so that such a version never takes the place of one that reads. A read that meets a database that is away or too busy, as while
+that is away ends it too), and while the broker refuses a consumer of a version that has not read yet, so that the release of such a version fails and is taken back. A read that meets a database that is away or too busy, as while
 PostgreSQL restarts, answers `503 database_unavailable` with `Retry-After`, in GraphQL as an error with that code.
 A statement gets 5 s: PostgreSQL ends it then, and when it says nothing at all the service gives up a second later and
 closes the connection. The migrations of the start have no such limit; a single tenant's, at its first use or its
@@ -374,6 +375,32 @@ Imports point inward (ADR-001): the lint fails when an inner layer imports an ou
 `graphql` is pinned to one version: it refuses to mix copies of itself, so mercurius and this code have to load the same
 one (`vitest.config.ts` says so to the tests).
 
+## Scaling
+
+In prod a HorizontalPodAutoscaler runs market-data on one or two Pods by CPU use (`autoscaling` in `helm/values-prod.yaml`,
+ADR-063):
+
+```
+desired replicas = ceil(current replicas x current CPU / target CPU), at least 1 and at most 2
+```
+
+The target is 120 % of the CPU request. The request is 25m, so that is 30m for each Pod on average: one Pod that uses
+45m is at 180 %, and ceil(1 x 180 / 120) = 2. Kubernetes ignores a difference of up to 10 %, so the second Pod comes above
+about 33m; it goes again once the two have stayed at 15m or less on average for 5 minutes.
+
+- **Why this service.** It is the read side and keeps no state of its own in a Pod (ADR-058). The Pods compete on one
+  durable consumer for each of the three streams (`tests/integration/nats.integration.test.ts`). Two Pods may purge the
+  inbox at once, and the schema recheck and a `replay` run under PostgreSQL locks.
+- **What it needs.** The cluster's metrics server, and a CPU request on the container.
+- **Rollouts.** One Pod at a time and never a third one that serves (`maxSurge: 0`), to stay within the database role's 10
+  connections. A Pod that is stopping keeps its own for some seconds; a new one that is refused meanwhile tries again.
+  With one Pod a deploy therefore leaves a gap of a few seconds on the read side. A new Pod that does not get ready makes
+  the gap last until the release is taken back.
+- **Connections.** Two busy Pods may hold all 10, and a command run then can be refused one.
+- **Limits.** The node is small: a second Pod may wait until the cluster has a second node (ADR-063).
+
+To watch it: `kubectl get hpa market-data -n prod --watch`.
+
 ## Delivery
 
 Pull requests run lint, type check, tests with coverage, chart checks and an image build. A merge to `main` builds the
@@ -388,7 +415,7 @@ and on `main`.
 The image holds `dist/`, the migrations, `contracts/graphql` (the schema is read at start) and the production dependencies, exposes port 8080 and runs as a non-root user on a read-only
 file system.
 
-The chart (`helm`) creates a Deployment, a Service with the one port `http` 8080 (the Pod has the port `metrics` too), the ConfigMaps with the environment and
+The chart (`helm`) creates a Deployment, in prod its HorizontalPodAutoscaler, a Service with the one port `http` 8080 (the Pod has the port `metrics` too), the ConfigMaps with the environment and
 the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. With `networkPolicy.enabled`, as in production, it also creates a
 NetworkPolicy: the port then admits only the API gateway and that smoke test, and the metrics port admits only the
 namespace `networkPolicy.metrics.namespace` (`monitoring`), and the Pods reach only PostgreSQL, NATS,

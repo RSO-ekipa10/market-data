@@ -5,6 +5,13 @@ metadata:
   labels: {{- include "market-data.labels" . | nindent 4 }}
   name: {{ include "market-data.resourceName" . }}
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Never a third Pod that serves: each may hold 5 connections, and the database role is allowed 10 (ADR-063). With one Pod
+      # the old one therefore stops before the new one is ready.
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels: {{- $selector | nindent 6 }}
   template:
@@ -29,4 +36,7 @@ spec:
         fsGroup: 1000
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
+  {{- if not .Values.autoscaling.enabled }}
+  # Left out while the autoscaler is on, so that a deploy does not reset its count.
   replicas: {{ .Values.replicaCount }}
+  {{- end }}

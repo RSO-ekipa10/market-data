@@ -27,7 +27,7 @@ export function registerHealthRoutes(app: FastifyInstance, checks: HealthChecks)
 
   // Not ready while draining, so the load balancer drops the pod before the server closes (the drain delay in
   // shutdown.ts), and not ready while the ping fails or a consumer's first attempt has not ended. A broker that is away
-  // changes nothing after that attempt, one that refuses this version's consumers does: such a version would answer with data that never changes, so the one before goes on.
+  // changes nothing after that attempt, one that refuses this version's consumers does: such a version would answer with data that never changes, so its release has to fail.
   app.get("/health/ready", probe, async (request) => {
     if (checks.isDraining()) throw new HttpError(503, "shutting_down", "The service is shutting down");
     const untried = checks.untriedConsumers();

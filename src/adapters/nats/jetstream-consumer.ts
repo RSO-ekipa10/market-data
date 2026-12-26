@@ -81,7 +81,7 @@ export class JetStreamConsumer {
 
   /**
    * Whether the broker has refused it since the start and it has not read once: a fault of this version, which must not
-   * take the place of one that reads. Once it has read, this stays false, whatever comes later.
+   * pass for one that reads. Once it has read, this stays false, whatever comes later.
    */
   refused(): boolean {
     return this.outcome === "refused";
