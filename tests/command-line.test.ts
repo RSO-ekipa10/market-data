@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EXIT_FAILED, EXIT_USAGE, UsageError, exitCodeOf, readOptions } from "../src/command-line.js";
+import { withDatabase } from "../src/command-store.js";
 
 const dist = (command: string): string => fileURLToPath(new URL(`../dist/${command}.js`, import.meta.url));
 
@@ -23,6 +26,22 @@ describe("a command", () => {
 
   it("answers any other error with 1", async () => {
     expect(await outcome(() => Promise.reject(new Error("no database")))).toEqual([EXIT_FAILED, "The command failed: no database"]);
+  });
+});
+
+describe("the database of a command", () => {
+  it("is found in the files of SECRETS_DIR", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "command-"));
+    writeFileSync(join(dir, "DATABASE_URL"), "postgres://market_data@127.0.0.1:1/market_data\n");
+    vi.stubEnv("SECRETS_DIR", dir);
+    vi.stubEnv("DATABASE_URL", "");
+    try {
+      // No query, so nothing connects.
+      await expect(withDatabase({ migrate: false }, () => Promise.resolve("ran"))).resolves.toBe("ran");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

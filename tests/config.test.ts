@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, LOCAL_AUTH, MAX_SHUTDOWN_DELAY_MS, loadConfig, runtimeKeysInEnv } from "../src/config.js";
 
 function problemsOf(env: NodeJS.ProcessEnv): string[] {
@@ -113,6 +116,35 @@ describe("GraphQL settings", () => {
       "GRAPHQL_INTROSPECTION must be true or false",
       "GRAPHQL_MAX_DEPTH must be an integer from 1 to 10",
       "GRAPHQL_MAX_COMPLEXITY must be an integer from 10 to 100000",
+    ]);
+  });
+});
+
+describe("settings from files", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "config-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a file in SECRETS_DIR wins over the environment", () => {
+    writeFileSync(join(dir, "DATABASE_URL"), "postgres://from_file@db:5432/market_data\n");
+    expect(loadConfig({ ...PRODUCTION, SECRETS_DIR: dir }).databaseUrl).toBe("postgres://from_file@db:5432/market_data");
+  });
+
+  it("without SECRETS_DIR the environment is read as before", () => {
+    writeFileSync(join(dir, "DATABASE_URL"), "postgres://from_file@db:5432/market_data");
+    expect(loadConfig(PRODUCTION).databaseUrl).toBe(PRODUCTION.DATABASE_URL);
+  });
+
+  it("names a directory that cannot be read beside the other problems", () => {
+    const missing = join(dir, "nothing");
+    const problems = problemsOf({ ...PRODUCTION, PORT: "0", SECRETS_DIR: missing });
+    expect(problems).toEqual([
+      `SECRETS_DIR: the directory ${missing} cannot be read (ENOENT)`,
+      "PORT must be an integer from 1 to 65535",
     ]);
   });
 });

@@ -1,7 +1,8 @@
+import { SecretFilesError, withSecretFiles } from "./secret-files.js";
 import type { GraphqlSettings, HistoryRules } from "./usecases/ports/runtime.js";
 
-// Startup configuration from environment variables. Every invalid setting is collected and reported together; the
-// message names the variable, never its value.
+// Startup configuration: environment variables, and for the secrets the files of SECRETS_DIR, which a local run does
+// without. Every invalid setting is collected and reported together; the message names the variable, never its value.
 //
 // The keys in RUNTIME_KEYS can also change while the service runs (ADR-037): defaults, then the watched runtime file,
 // then the environment, which wins. A bad value in the file stops nothing: the one in force stays.
@@ -158,7 +159,16 @@ function readRuntime(reader: EnvReader, fallback: RuntimeSettings): RuntimeSetti
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const reader = new EnvReader(env);
+  let settings = env;
+  let unreadable: string | undefined;
+  try {
+    settings = withSecretFiles(env);
+  } catch (error) {
+    if (!(error instanceof SecretFilesError)) throw error;
+    unreadable = error.message;
+  }
+  const reader = new EnvReader(settings);
+  if (unreadable !== undefined) reader.problems.push(unreadable);
 
   const appEnv = reader.string("APP_ENV") ?? "production";
   if (!APP_ENV_PATTERN.test(appEnv)) reader.problems.push("APP_ENV must be lowercase letters, digits and dashes");
