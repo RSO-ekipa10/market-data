@@ -68,7 +68,7 @@ podAnnotations: {}
 # to the server; values.schema.json refuses a lower one.
 resources:
   limits: { memory: 384Mi }
-  requests: { cpu: 50m, memory: 128Mi }
+  requests: { cpu: 25m, memory: 128Mi }
 
 # Readiness also asks the database. The server listens only once the migrations have run.
 probes:
