@@ -136,8 +136,8 @@ paths:
       description: |
         The starting price of the market and one price for each trade, grouped into buckets of `interval`. Buckets are
         aligned to the Unix epoch in UTC, so a `1h` bucket starts on the hour. Open and close follow the order of the
-        trades. A bucket without a trade is left out: a chart carries the last close forward, starting from
-        `previousCloseYesMicro`.
+        trades. A bucket with neither a trade nor the starting price is left out: a chart carries the last close forward,
+        starting from `previousCloseYesMicro`.
 
         The range is `[from, to)`. `from` is rounded down to the start of its bucket and `to` defaults to now. Without
         `from` the range is the newest buckets the service allows (1000 unless configured otherwise), not before the

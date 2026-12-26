@@ -98,7 +98,7 @@ type PriceBucket {
   trades: Long!
 }
 
-"The price history of a market, oldest first. A bucket without trades is left out."
+"The price history of a market, oldest first. A bucket with neither a trade nor the starting price is left out."
 type PriceHistory {
   marketId: ID!
   interval: HistoryInterval!
