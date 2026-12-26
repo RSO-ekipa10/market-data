@@ -1,16 +1,19 @@
 import { readMarketMessage } from "../../domain/consumed.js";
 import { readTenantCreated } from "../../domain/tenant.js";
+import { TenantNotReady } from "../../usecases/errors.js";
 import type { ParkingLot } from "../../usecases/ports/delivery.js";
 import type { Clock, Logger } from "../../usecases/ports/runtime.js";
 import type { ProvisionTenant } from "../../usecases/provision-tenant.js";
 import type { RecordEvent } from "../../usecases/record-event.js";
+import { isLockTimeout } from "../postgres/migrate.js";
+import { databaseUnavailable } from "../postgres/unavailable.js";
 
 // What happens to one message, without any NATS type, so that the rules are tested on their own. The handlers answer
 // "ack" only after the use case has committed. Nothing of the MARKETS and TRADING streams is acknowledged without being
 // kept in the tenant's event log or parked (ADR-058).
 
 /** Acknowledge the message, ask for it again later, or set it aside because no delivery can succeed. */
-export type Verdict = { kind: "ack" } | { kind: "retry"; reason: string } | { kind: "park"; reason: string };
+export type Verdict = { kind: "ack" } | { kind: "retry"; reason: string; busy?: boolean } | { kind: "park"; reason: string };
 
 const ACK: Verdict = { kind: "ack" };
 
@@ -29,6 +32,13 @@ function describeError(error: unknown): string {
   const { code } = error as Error & { code?: unknown };
   return `${typeof code === "string" ? code : error.name}: ${error.message}`;
 }
+
+/** The database was busy or away: the same event can pass later, so it is never parked for that. */
+const retry = (error: unknown): Verdict => ({
+  kind: "retry",
+  reason: describeError(error),
+  busy: databaseUnavailable(error) || isLockTimeout(error) || error instanceof TenantNotReady,
+});
 
 /**
  * A message of the TENANTS stream. One that cannot be used is acknowledged: it would be the same on every delivery,
@@ -54,7 +64,7 @@ export async function handleTenantMessage(
   } catch (error) {
     const { tenantId, eventId, correlationId } = event;
     logger.error({ tenantId, eventId, correlationId, err: error }, "A tenant could not be provisioned; the event will come again");
-    return { kind: "retry", reason: describeError(error) };
+    return retry(error);
   }
 }
 
@@ -74,7 +84,7 @@ export async function handleMarketMessage(
   } catch (error) {
     const { tenantId, eventId, eventType, correlationId } = event;
     logger.error({ tenantId, eventId, eventType, correlationId, err: error }, "A market event could not be recorded; it will come again");
-    return { kind: "retry", reason: describeError(error) };
+    return retry(error);
   }
 }
 
@@ -94,7 +104,7 @@ export interface SettleOptions {
   parking: ParkingLot;
   clock: Clock;
   logger: Logger;
-  /** The delivery at which a message that keeps failing is parked. */
+  /** The delivery at which a message that keeps failing is parked, unless the database was busy or away then. */
   parkAfter: number;
   retryDelayMs: number;
 }
@@ -108,7 +118,7 @@ export async function settle(message: Delivery, verdict: Verdict, options: Settl
   if (verdict.kind === "ack") return message.ack();
 
   const deliveries = message.info.deliveryCount;
-  if (verdict.kind === "retry" && deliveries < parkAfter) return message.nak(retryDelayMs);
+  if (verdict.kind === "retry" && (verdict.busy || deliveries < parkAfter)) return message.nak(retryDelayMs);
 
   const where = { consumer, streamSequence: message.seq, subject: message.subject, deliveries };
   try {

@@ -1,5 +1,4 @@
 import { createRemoteJWKSet } from "jose";
-import type pg from "pg";
 import { InboxPurge } from "./adapters/maintenance.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
 import { createMarketDataMetrics } from "./adapters/metrics/market-data-metrics.js";
@@ -8,7 +7,7 @@ import { JetStreamConsumer, MARKETS_CONSUMER, TENANTS_CONSUMER, TRADING_CONSUMER
 import type { JetStreamConsumerOptions } from "./adapters/nats/jetstream-consumer.js";
 import { handleMarketMessage, handleTenantMessage } from "./adapters/nats/message-handlers.js";
 import { MIGRATIONS_DIRS, runMigrations } from "./adapters/postgres/migrate.js";
-import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { PostgresStore, createMigrationPool, createPool } from "./adapters/postgres/postgres-store.js";
 import { SchemaRecheck } from "./adapters/postgres/schema-recheck.js";
 import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { RuntimeConfig } from "./adapters/runtime-config.js";
@@ -39,10 +38,12 @@ const MIGRATION_PAUSE_MS = 3000;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The database may still be starting, or a table it alters may be busy, so a failed migration is repeated for a while. */
-async function migrateWhenReachable(pool: pg.Pool, logger: Logger): Promise<void> {
+async function migrateWhenReachable(databaseUrl: string, logger: Logger): Promise<void> {
+  const pool = createMigrationPool(databaseUrl, logger);
   for (let attempt = 1; ; attempt += 1) {
     try {
       await runMigrations(pool, logger);
+      await pool.end();
       return;
     } catch (error) {
       if (attempt >= MIGRATION_ATTEMPTS) throw error;
@@ -103,13 +104,14 @@ async function start(): Promise<void> {
   const pool = config.databaseUrl === null ? null : createPool(config.databaseUrl, config.databasePoolMax, logger);
   let store: Store;
   let recheck: SchemaRecheck | null = null;
-  if (pool === null) {
+  if (pool === null || config.databaseUrl === null) {
     logger.warn({}, "DATABASE_URL is not set: keeping all data in memory");
     // No TenantCreated event reaches a local run, so a tenant is registered when it is first asked for.
     store = new MemoryStore({ autoProvision: true, logger });
   } else {
     // Before the server listens: the probes get no answer until the schema is the one this version expects.
-    await migrateWhenReachable(pool, logger);
+    await migrateWhenReachable(config.databaseUrl, logger);
+    // On the ordinary pool: its limits end a look that hangs.
     recheck = new SchemaRecheck((signal) => runMigrations(pool, logger, MIGRATIONS_DIRS, signal), logger);
     recheck.start();
     store = new PostgresStore(pool, logger);

@@ -1,7 +1,9 @@
 import { createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
-import { describe, expect, it } from "vitest";
-import { createPool } from "../../src/adapters/postgres/postgres-store.js";
+import { describe, expect, it, vi } from "vitest";
+import { withClient } from "../../src/adapters/postgres/connection.js";
+import { runMigrations, upgradeTenantSchema } from "../../src/adapters/postgres/migrate.js";
+import { PostgresStore, createMigrationPool, createPool } from "../../src/adapters/postgres/postgres-store.js";
 import { databaseUnavailable } from "../../src/adapters/postgres/unavailable.js";
 
 const failing = (message: string, code?: unknown) => Object.assign(new Error(message), code === undefined ? {} : { code });
@@ -48,5 +50,122 @@ describe("databaseUnavailable", () => {
 
     for (const answer of answers) expect(databaseUnavailable((answer as PromiseRejectedResult).reason), String((answer as PromiseRejectedResult).reason)).toBe(true);
     expect(databaseUnavailable(refused), String(refused)).toBe(true);
+  });
+});
+
+const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+/** A pool whose one connection answers with no rows, fails what `failing` names, and notes what was asked and how it was released. */
+function fakePool(failingSql?: string) {
+  const asked: unknown[] = [];
+  const released: unknown[] = [];
+  const query = (statement: string | { text: string }) => {
+    asked.push(statement);
+    const sql = typeof statement === "string" ? statement : statement.text;
+    return failingSql !== undefined && sql.includes(failingSql) ? Promise.reject(new Error("Query read timeout")) : Promise.resolve({ rows: [] });
+  };
+  const client = { query, on: () => undefined, removeListener: () => undefined, release: (error?: Error) => released.push(error) };
+  return { pool: { connect: () => Promise.resolve(client) } as never, asked, released };
+}
+
+describe("a server that says nothing", () => {
+  it("has its connection closed, not reused", async () => {
+    const { pool, released } = fakePool("SELECT 1");
+
+    await expect(withClient(pool, (client) => client.query("SELECT 1"))).rejects.toThrow("Query read timeout");
+
+    expect(released).toEqual([expect.objectContaining({ message: "Query read timeout" })]);
+  });
+
+  it("is not asked to roll back, which would only wait as long again", async () => {
+    const { pool, asked, released } = fakePool("INSERT");
+    const store = new PostgresStore(pool);
+
+    await expect(store.transaction(({ tenants }) => tenants.provision("018f3c1e-7a00-7000-8000-0000000000aa", new Date(0)))).rejects.toThrow("Query read timeout");
+
+    expect(asked).not.toContain("ROLLBACK");
+    expect(released).toEqual([expect.objectContaining({ message: "Query read timeout" })]);
+  });
+});
+
+describe("the limits of the pools", () => {
+  it("give a statement 5 s, pg a second more, and an idle transaction 10 s at least", () => {
+    expect(createPool("postgres://user@db/none", 3).options).toMatchObject({ max: 3, statement_timeout: 5000, query_timeout: 6000, idle_in_transaction_session_timeout: 10_000 });
+    expect(createPool("postgres://user@db/none", 2, undefined, 600_000).options).toMatchObject({ statement_timeout: 600_000, query_timeout: 601_000, idle_in_transaction_session_timeout: 1_200_000 });
+  });
+
+  it("put no limit on a migration but the one for its connection", () => {
+    const { options } = createMigrationPool("postgres://user@db/none");
+    expect(options).toMatchObject({ max: 1, connectionTimeoutMillis: 3000 });
+    expect(options).not.toHaveProperty("statement_timeout");
+    expect(options).not.toHaveProperty("query_timeout");
+  });
+
+  it("give a single tenant's migration 20 s a statement, in the server and in pg", async () => {
+    const { pool, asked } = fakePool();
+
+    await upgradeTenantSchema(pool, "018f3c1e-7a00-7000-8000-0000000000aa", quiet);
+
+    const lock = asked.findIndex((statement) => typeof statement === "object");
+    expect(asked[lock - 1]).toBe("SET LOCAL statement_timeout = 20000");
+    expect(asked[lock]).toMatchObject({ text: "SELECT pg_advisory_xact_lock($1)", query_timeout: 21_000 });
+    const rest = asked.slice(lock, asked.indexOf("COMMIT"));
+    expect(rest.every((statement) => (statement as { query_timeout?: number }).query_timeout === 21_000)).toBe(true);
+  });
+
+  it("let a live writer wait 22 s for a replay, then give it the pool's limit back", async () => {
+    const { pool, asked } = fakePool();
+    const connection = await (pool as unknown as { connect: () => Promise<{ query: (statement: unknown) => Promise<unknown> }> }).connect();
+    const run = connection.query;
+    connection.query = (statement) => {
+      const sql = typeof statement === "string" ? statement : (statement as { text: string }).text;
+      const found = run(statement);
+      return sql.includes("state <> 'retired'") ? found.then(() => ({ rows: [{ version: 1, state: "active" }] })) : found;
+    };
+    const registered = () => Promise.resolve({ rows: [], rowCount: 1 });
+    const tenant = await new PostgresStore({ connect: () => Promise.resolve(connection), query: registered } as never).findTenant("018f3c1e-7a00-7000-8000-0000000000aa");
+    asked.length = 0;
+
+    await tenant!.transaction(({ versions }) => versions.writeTargets());
+
+    expect(asked.slice(1, 4)).toEqual([
+      "SET LOCAL statement_timeout = 22000",
+      expect.objectContaining({ text: "SELECT pg_advisory_xact_lock_shared($1, hashtext($2))", query_timeout: 23_000 }),
+      "SET LOCAL statement_timeout TO DEFAULT",
+    ]);
+  });
+});
+
+describe("the migrations on a server that goes silent", () => {
+  it("do not ask it to let go of the lock, and blame no tenant", async () => {
+    const tenant = "tenant_018f3c1e7a00700080000000000000aa";
+    const asked: string[] = [];
+    const released: unknown[] = [];
+    const warnings: unknown[] = [];
+    const query = (sql: string) => {
+      asked.push(sql);
+      if (sql.includes(`CREATE SCHEMA IF NOT EXISTS ${tenant}`)) return Promise.reject(new Error("Query read timeout"));
+      return Promise.resolve({ rows: sql.includes("FROM shared.tenant_registry") ? [{ schema_name: tenant }] : [] });
+    };
+    const client = { query, on: () => undefined, removeListener: () => undefined, release: (error?: Error) => released.push(error) };
+
+    const run = runMigrations({ connect: () => Promise.resolve(client) } as never, { ...quiet, warn: (...line) => void warnings.push(line) });
+
+    await expect(run).rejects.toThrow("Query read timeout");
+    expect(asked.filter((sql) => sql.includes("pg_advisory_unlock") || sql === "ROLLBACK")).toEqual([]);
+    expect(warnings).toEqual([]);
+    expect(released).toEqual([expect.objectContaining({ message: "Query read timeout" })]);
+  });
+});
+
+describe("the purge of the inbox", () => {
+  it("deletes in batches until one is not full", async () => {
+    const counts = [5000, 5000, 3];
+    const query = vi.fn(() => Promise.resolve({ rows: [], rowCount: counts.shift() }));
+    const store = new PostgresStore({ query } as never);
+
+    expect(await store.direct.inbox.forgetBefore(new Date(0))).toBe(10_003);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("LIMIT $2"), [new Date(0), 5000]);
   });
 });

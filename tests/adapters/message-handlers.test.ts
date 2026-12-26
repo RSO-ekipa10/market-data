@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { handleMarketMessage, handleTenantMessage, settle } from "../../src/adapters/nats/message-handlers.js";
 import type { Delivery, Verdict } from "../../src/adapters/nats/message-handlers.js";
+import { TenantNotReady } from "../../src/usecases/errors.js";
 import { createCore } from "../support/core.js";
 import { ACME, RAIN, marketOpened, minute, tenantCreated } from "../support/fakes.js";
 
@@ -38,7 +39,7 @@ describe("a message of the TENANTS stream", () => {
     const { core, tenants } = handlers();
     core.store.transaction = () => Promise.reject(Object.assign(new Error("too many connections"), { code: "53300" }));
 
-    expect(await tenants(tenantCreated())).toEqual({ kind: "retry", reason: "53300: too many connections" });
+    expect(await tenants(tenantCreated())).toEqual({ kind: "retry", reason: "53300: too many connections", busy: true });
   });
 });
 
@@ -68,7 +69,7 @@ describe("a message of the MARKETS or TRADING stream", () => {
     const { core, markets } = handlers();
     core.store.ensureTenant = () => Promise.reject(new Error("database down"));
 
-    expect(await markets(marketOpened())).toEqual({ kind: "retry", reason: "Error: database down" });
+    expect(await markets(marketOpened())).toEqual({ kind: "retry", reason: "Error: database down", busy: false });
     expect(core.logger.messages("error")).toHaveLength(1);
   });
 });
@@ -117,6 +118,25 @@ describe("settling a message", () => {
     expect(parked).toEqual([
       { consumer: "markets", streamSequence: 41, subject: "chance.markets.MarketOpened.x", payload: bytes("{"), reason: "database down", deliveries: 20, parkedAt: minute(0) },
     ]);
+  });
+
+  it("never parks for a busy database, however often it was delivered", async () => {
+    expect(await run(500, { kind: "retry", reason: "57014", busy: true })).toEqual({ answers: ["nak 5000"], parked: [] });
+  });
+
+  it.each([
+    ["the database is away", Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }), true],
+    ["a statement ran out of time", Object.assign(new Error("canceling statement"), { code: "57014" }), true],
+    ["a table lock was not had", Object.assign(new Error("lock not available"), { code: "55P03" }), true],
+    ["the tenant's schema is not ready", new TenantNotReady(), true],
+    ["the event breaks a constraint", Object.assign(new Error("violates check constraint"), { code: "23514" }), false],
+  ])("says whether a failed delivery counts, when %s", async (_case, error, busy) => {
+    const verdict = await handleMarketMessage(bytes(JSON.stringify(marketOpened())), {
+      consumer: "markets",
+      events: { record: () => Promise.reject(error) },
+      logger: createCore().logger,
+    });
+    expect(verdict).toMatchObject({ kind: "retry", busy });
   });
 
   it("parks at once what no delivery can store", async () => {

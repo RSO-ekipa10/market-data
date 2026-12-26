@@ -98,7 +98,8 @@ Three durable JetStream consumers named `market-data` read the streams from the 
 | `TRADING` | `chance.trading.TradeExecuted.*` | Logged and projected |
 
 A message is acknowledged after the database commit. One that fails is delivered again after 5 seconds, and on its
-twentieth failed delivery it is parked; one that no delivery could store is parked at once. A parked message goes to
+twentieth failed delivery it is parked; one that no delivery could store is parked at once. A failure because the
+database was busy or away never parks, however often the event was delivered. A parked message goes to
 `shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
 does not exist yet is waited for. The inbox of processed event ids is purged after 31 days, a day more than the
 publishers keep their messages.
@@ -139,7 +140,8 @@ how a change to the projection rules, or an event that an older version could no
 
 1. It builds version N+1 in batches. A batch holds off the tenant's live events while it runs, so it is at most
    `--batch-size` events or about a second long. Events that arrive meanwhile are written to both versions.
-2. It compares the two versions, market by market. Live events wait for as long as this takes.
+2. It compares the two versions, market by market, which holds off the tenant's live events. One that waits 22 s for it
+   fails and comes again, as often as it takes.
 3. One transaction switches every read to the new version. No read ever sees half of one.
 4. It deletes the old version's rows, unless the two differed: the old ones then stay to be compared until the next run.
 
@@ -228,6 +230,10 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
 answers `503` while the database does not respond. A read that meets a database that is away or too busy, as while
 PostgreSQL restarts, answers `503 database_unavailable` with `Retry-After`, in GraphQL as an error with that code.
+A statement gets 5 s: PostgreSQL ends it then, and when it says nothing at all the service gives up a second later and
+closes the connection. The migrations of the start have no such limit; a single tenant's, at its first use or its
+`TenantCreated`, gets 20 s a statement, the wait for another Pod's migrations included. A live event waits 22 s for a
+replay, and the commands give a statement 10 minutes.
 
 ## Runtime configuration
 

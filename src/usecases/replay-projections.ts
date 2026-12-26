@@ -11,7 +11,8 @@ export const DEFAULT_BATCH_SIZE = 500;
 export const MAX_BATCH_SIZE = 1000;
 /**
  * A batch holds off the tenant's live events, and a consumer handles one message at a time for all tenants, so a batch
- * also ends once it has run this long. The last step, which compares the versions and switches, has no such limit.
+ * also ends once it has run this long. The last step, which compares the versions and switches, has no such limit: a
+ * live event that waits too long for it fails and comes again.
  */
 export const BATCH_TIME_LIMIT_MS = 1000;
 const DELETE_BATCH_SIZE = 5000;
