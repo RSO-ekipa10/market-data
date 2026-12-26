@@ -123,7 +123,11 @@ tests. The schema `shared` holds the tenant registry, the inbox of processed eve
 
 The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every tenant schema. An applied file never
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
-for longer.
+for longer. What fails for one tenant holds up no other: they are migrated before the run counts as failed. The start
+still counts it as failed, so a fault that lasts (a file that was changed, a script that a schema refuses) ends the
+process after the last of its 20 attempts, and Kubernetes starts it again. During an update the version before may give a new tenant its
+schema without the newest files, so all schemas are looked through again 30 s, 2 min and 10 min after the start
+([`schema-recheck.ts`](src/adapters/postgres/schema-recheck.ts)).
 
 A market resolved `INVALID` was cancelled and no side won. Its `outcome` says so, and its current price stays the last
 trade's, else the starting price.

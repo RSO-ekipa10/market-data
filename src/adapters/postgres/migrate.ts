@@ -132,11 +132,18 @@ async function inOwnTransaction<T>(db: Db, discard: (reason: Error) => void, wor
 }
 
 /**
- * Startup: migrates `shared`, then every schema in shared.tenant_registry, holding the migration lock throughout.
- * Instances that start together take turns, and those after the first find nothing left to do. Each schema is one
- * transaction, so a failing file leaves that schema as it was and stops the run.
+ * At start and a few times after it (schema-recheck.ts): migrates `shared`, then every schema in shared.tenant_registry,
+ * holding the migration lock throughout. Instances that start together take turns, and those after the first find
+ * nothing left to do. Each schema is one transaction, so a failing file leaves that schema as it was. What fails for one
+ * tenant fails the run, but only after all others have had their turn. An aborted `signal` ends it after the tenant it
+ * is at.
  */
-export async function runMigrations(pool: pg.Pool, logger: Logger, folders: MigrationFolders = MIGRATIONS_DIRS): Promise<MigrationReport> {
+export async function runMigrations(
+  pool: pg.Pool,
+  logger: Logger,
+  folders: MigrationFolders = MIGRATIONS_DIRS,
+  signal?: AbortSignal,
+): Promise<MigrationReport> {
   const sharedFiles = await readMigrationFiles(folders.shared);
   const tenantFiles = await readMigrationFiles(folders.tenant);
   const report: MigrationReport = { shared: [], tenants: {} };
@@ -145,10 +152,20 @@ export async function runMigrations(pool: pg.Pool, logger: Logger, folders: Migr
     try {
       report.shared = await inOwnTransaction(client, discard, () => migrateSchema(client, "shared", "shared", sharedFiles, logger));
       const registered = await client.query<{ schema_name: string }>("SELECT schema_name FROM shared.tenant_registry ORDER BY schema_name");
+      const failures: unknown[] = [];
       for (const { schema_name: schema } of registered.rows) {
-        const done = await inOwnTransaction(client, discard, () => migrateSchema(client, schema, "tenant", tenantFiles, logger));
-        if (done.length > 0) report.tenants[schema] = done;
+        if (signal?.aborted) break;
+        try {
+          const done = await inOwnTransaction(client, discard, () => migrateSchema(client, schema, "tenant", tenantFiles, logger));
+          if (done.length > 0) report.tenants[schema] = done;
+        } catch (error) {
+          logger.warn({ err: error, schema }, "A tenant's schema could not be migrated");
+          failures.push(error);
+          // Fails as well when it was not the tenant but the connection.
+          await client.query("SELECT 1");
+        }
       }
+      if (failures.length > 0) throw failures[0];
     } finally {
       // A session lock outlives the work; a connection that cannot drop it is destroyed instead of pooled.
       await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).catch(discard);

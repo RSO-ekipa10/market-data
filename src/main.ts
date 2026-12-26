@@ -7,8 +7,9 @@ import { createMetrics, startMetricsServer } from "./adapters/metrics/metrics.js
 import { JetStreamConsumer, MARKETS_CONSUMER, TENANTS_CONSUMER, TRADING_CONSUMER } from "./adapters/nats/jetstream-consumer.js";
 import type { JetStreamConsumerOptions } from "./adapters/nats/jetstream-consumer.js";
 import { handleMarketMessage, handleTenantMessage } from "./adapters/nats/message-handlers.js";
-import { runMigrations } from "./adapters/postgres/migrate.js";
+import { MIGRATIONS_DIRS, runMigrations } from "./adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "./adapters/postgres/postgres-store.js";
+import { SchemaRecheck } from "./adapters/postgres/schema-recheck.js";
 import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { RuntimeConfig } from "./adapters/runtime-config.js";
 import { systemClock } from "./adapters/system.js";
@@ -101,6 +102,7 @@ async function start(): Promise<void> {
 
   const pool = config.databaseUrl === null ? null : createPool(config.databaseUrl, config.databasePoolMax, logger);
   let store: Store;
+  let recheck: SchemaRecheck | null = null;
   if (pool === null) {
     logger.warn({}, "DATABASE_URL is not set: keeping all data in memory");
     // No TenantCreated event reaches a local run, so a tenant is registered when it is first asked for.
@@ -108,6 +110,8 @@ async function start(): Promise<void> {
   } else {
     // Before the server listens: the probes get no answer until the schema is the one this version expects.
     await migrateWhenReachable(pool, logger);
+    recheck = new SchemaRecheck((signal) => runMigrations(pool, logger, MIGRATIONS_DIRS, signal), logger);
+    recheck.start();
     store = new PostgresStore(pool, logger);
   }
 
@@ -153,6 +157,7 @@ async function start(): Promise<void> {
     {
       drain: () => {
         draining = true;
+        recheck?.cancel();
       },
       // The metrics go after the API, so that the requests being finished can still be scraped.
       closeServer: async () => {
@@ -166,6 +171,7 @@ async function start(): Promise<void> {
       stopRuntimeConfig: () => runtime.stop(),
       closeEvents: nothingToStop,
       closeDatabase: async () => {
+        await recheck?.stop();
         await pool?.end();
       },
     },
