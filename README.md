@@ -295,29 +295,36 @@ fails when it equals `service.port`.
 ## Traces
 
 A trace shows one request on its way through the services and where its time went. The service takes part with
-OpenTelemetry (ADR-072); the folder [`src/adapters/tracing`](src/adapters/tracing/tracing.ts) is the same in the Node
+OpenTelemetry (ADR-072), so one order can be followed from trading into the read model; the folder [`src/adapters/tracing`](src/adapters/tracing/tracing.ts) is the same in the Node
 services of the platform.
 
 | Span | Made for | Attributes besides the status |
 |---|---|---|
 | `GET /v1/market-data/markets/:marketId` | each request, from its arrival to the end of its answer; `GET` alone when no route was found | `http.request.method`, `http.route`, `http.response.status_code`, `tenant.id` (of the checked token) |
+| `process si.chance.trading.TradeExecuted.v1` | each delivery of an event, from the broker's hands to the acknowledgement; `process` alone for a message that is no event | `messaging.system`, `messaging.operation.name`, `messaging.operation.type`, `messaging.destination.name` (the subject), `messaging.message.id` (the event's) |
 | `GET identity` | each fetch of the signing keys | `http.request.method`, `server.address`, `server.port`, `http.response.status_code` |
 
 - **The caller's trace goes on** when the request has a `traceparent` (W3C). Without one, with two or with one that cannot
   be read, the request starts a trace of its own.
+- **Events.** The publishers send the `traceparent` of the request that wrote the event as a header of the message, never in
+  the event, and the span hangs on the one that published it: the time between the two is the time the event waited. An
+  event given back to the broker has a failed span for each try, a message that is parked or skipped a failed one with
+  `not_an_event`. A message whose header is missing, repeated or not readable is handled like any other, in a trace of
+  its own.
 - **GraphQL.** Every query is a span `POST /v1/market-data/graphql`: neither its text nor its variables nor its operation
   name is in it, since the caller writes all three. A query with a failed field answers 200, so its span has not failed;
   `graphql_errors_total` counts those.
 - **A paused history** (`HISTORY_ENABLED`) is a 503 for the caller but no failed span.
 - **From the log to the trace.** Every line written inside a trace has `trace_id` and `span_id`.
 - **Where they go.** To `OTEL_EXPORTER_OTLP_ENDPOINT` with OTLP over HTTP, in batches every 2 s and beside the work. Without
-  it nothing is sent and the SDK is not loaded; the log lines still name the trace a request came with.
+  it nothing is sent and the SDK is not loaded; the log lines still name the trace a request or an event came with.
 - **All are kept**, unless the `traceparent` says that its trace is not (the sampled flag).
-- **A store that is slow or gone** costs a request nothing: at most 2048 spans wait, a batch is given up after 5 s and the
+- **A store that is slow or gone** costs neither a request nor an event anything: at most 2048 spans wait, a batch is given up after 5 s and the
   shutdown waits 2 s for the last one. The log has one line when it starts and one when it is over.
-- **What is left out.** No span has a URL with its ids and filters, a header, a token or a user id. A failed span has the
+- **What is left out.** No span has a URL with its ids and filters, a header, a token, a user id or anything of an
+  event's data, share links included. A failed span has the
   code or the class of the error (`error.type`), never its message.
-- **No span** for the probes, for `/metrics` and for the [commands](#commands).
+- **No span** for the probes, for `/metrics`, for the wait for the next event and for the [commands](#commands).
 
 ## Shutdown
 

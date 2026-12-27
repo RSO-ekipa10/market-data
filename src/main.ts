@@ -68,9 +68,9 @@ function buildConsumers(url: string | null, store: Store, meter: ProjectionMeter
     new JetStreamConsumer({ url, spec, handle, parking: store.direct.parking, clock: systemClock, logger });
 
   return [
-    consumer(TENANTS_CONSUMER, (data) => handleTenantMessage(data, { consumer: TENANTS_CONSUMER.name, tenants, logger })),
+    consumer(TENANTS_CONSUMER, (data, handling) => handleTenantMessage(data, { consumer: TENANTS_CONSUMER.name, tenants, logger, handling })),
     ...[MARKETS_CONSUMER, TRADING_CONSUMER].map((spec) =>
-      consumer(spec, (data) => handleMarketMessage(data, { consumer: spec.name, events, logger })),
+      consumer(spec, (data, handling) => handleMarketMessage(data, { consumer: spec.name, events, logger, handling })),
     ),
   ];
 }

@@ -7,6 +7,8 @@ import type { ProvisionTenant } from "../../usecases/provision-tenant.js";
 import type { RecordEvent } from "../../usecases/record-event.js";
 import { isLockTimeout } from "../postgres/migrate.js";
 import { databaseUnavailable } from "../postgres/unavailable.js";
+import { UNTRACED } from "../tracing/consumed.js";
+import type { Handling } from "../tracing/consumed.js";
 
 // What happens to one message, without any NATS type, so that the rules are tested on their own. The handlers answer
 // "ack" only after the use case has committed. Nothing of the MARKETS and TRADING streams is acknowledged without being
@@ -33,6 +35,11 @@ function describeError(error: unknown): string {
   return `${typeof code === "string" ? code : error.name}: ${error.message}`;
 }
 
+/** What the trace says of a message that no delivery can turn into an event. */
+class NotAnEvent extends Error {
+  readonly code = "not_an_event";
+}
+
 /** The database was busy or away: the same event can pass later, so it is never parked for that. */
 const retry = (error: unknown): Verdict => ({
   kind: "retry",
@@ -46,22 +53,26 @@ const retry = (error: unknown): Verdict => ({
  */
 export async function handleTenantMessage(
   data: Uint8Array,
-  { consumer, tenants, logger }: { consumer: string; tenants: Pick<ProvisionTenant, "provision">; logger: Logger },
+  { consumer, tenants, logger, handling = UNTRACED }: { consumer: string; tenants: Pick<ProvisionTenant, "provision">; logger: Logger; handling?: Handling },
 ): Promise<Verdict> {
   const parsed = parseJson(data);
   if (parsed === null) {
+    handling.failed(new NotAnEvent());
     logger.warn({ consumer, bytes: data.byteLength }, "A message is not JSON; it is skipped");
     return ACK;
   }
   const event = readTenantCreated(parsed.body);
   if (event.kind === "ignored") {
+    handling.failed(new NotAnEvent());
     logger.warn({ consumer, eventId: event.eventId, reason: event.reason }, "A message is not a TenantCreated event; it is skipped");
     return ACK;
   }
+  handling.event({ id: event.eventId, type: event.eventType });
   try {
     await tenants.provision(event, consumer);
     return ACK;
   } catch (error) {
+    handling.failed(error);
     const { tenantId, eventId, correlationId } = event;
     logger.error({ tenantId, eventId, correlationId, err: error }, "A tenant could not be provisioned; the event will come again");
     return retry(error);
@@ -71,17 +82,23 @@ export async function handleTenantMessage(
 /** A message of the MARKETS or the TRADING stream. One that no tenant's log can take is parked at once. */
 export async function handleMarketMessage(
   data: Uint8Array,
-  { consumer, events, logger }: { consumer: string; events: Pick<RecordEvent, "record">; logger: Logger },
+  { consumer, events, logger, handling = UNTRACED }: { consumer: string; events: Pick<RecordEvent, "record">; logger: Logger; handling?: Handling },
 ): Promise<Verdict> {
+  const park = (reason: string): Verdict => {
+    handling.failed(new NotAnEvent());
+    return { kind: "park", reason };
+  };
   const parsed = parseJson(data);
-  if (parsed === null) return { kind: "park", reason: "The message is not JSON" };
+  if (parsed === null) return park("The message is not JSON");
   const event = readMarketMessage(parsed.body);
-  if (event.disposition === "unattributable") return { kind: "park", reason: event.reason };
+  if (event.disposition === "unattributable") return park(event.reason);
+  handling.event({ id: event.eventId, type: event.eventType });
   try {
     // Only a JSON object gets this far.
     await events.record({ consumer, event, body: parsed.body as Record<string, unknown> });
     return ACK;
   } catch (error) {
+    handling.failed(error);
     const { tenantId, eventId, eventType, correlationId } = event;
     logger.error({ tenantId, eventId, eventType, correlationId, err: error }, "A market event could not be recorded; it will come again");
     return retry(error);

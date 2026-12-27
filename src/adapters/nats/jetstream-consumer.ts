@@ -1,9 +1,11 @@
 import { AckPolicy, DeliverPolicy, JetStreamApiCodes, JetStreamApiError, jetstream, jetstreamManager } from "@nats-io/jetstream";
-import type { ConsumerMessages, JetStreamManager } from "@nats-io/jetstream";
+import type { ConsumerMessages, JetStreamManager, JsMsg } from "@nats-io/jetstream";
 import { connect, nanos } from "@nats-io/transport-node";
 import type { NatsConnection } from "@nats-io/transport-node";
 import type { ParkingLot } from "../../usecases/ports/delivery.js";
 import type { Clock, Logger } from "../../usecases/ports/runtime.js";
+import { processInTrace } from "../tracing/consumed.js";
+import type { Handling } from "../tracing/consumed.js";
 import { settle } from "./message-handlers.js";
 import type { Verdict } from "./message-handlers.js";
 
@@ -31,8 +33,8 @@ const CONNECT_TIMEOUT_MS = 5000;
 export interface JetStreamConsumerOptions {
   url: string;
   spec: ConsumerSpec;
-  /** Judges one message body. */
-  handle: (data: Uint8Array) => Promise<Verdict>;
+  /** Judges one message body, and tells the trace what it finds in it. */
+  handle: (data: Uint8Array, handling: Handling) => Promise<Verdict>;
   parking: ParkingLot;
   clock: Clock;
   logger: Logger;
@@ -51,6 +53,20 @@ const apiCodeOf = (error: unknown): number | null => (error instanceof JetStream
 /** The broker is there and does not take what this version asks for. With a 5xx it is only busy or still starting. */
 const isRefusal = (error: unknown): boolean =>
   error instanceof JetStreamApiError && error.apiError().err_code !== JetStreamApiCodes.StreamNotFound && error.apiError().code < 500;
+
+/**
+ * The message's `traceparent`; null without one, and when there are several. The client reads the headers only when they
+ * are asked for, and throws over a name that none may have: an error here would end the loop, and the message would come
+ * again for ever.
+ */
+function traceparentOf(message: JsMsg): string | null {
+  try {
+    const sent = message.headers?.values("traceparent") ?? [];
+    return sent.length === 1 ? (sent[0] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A durable pull consumer (ADR-053), created or brought to these settings on every connect. It starts at the oldest
@@ -139,14 +155,17 @@ export class JetStreamConsumer {
     logger.info({ consumer: spec.name, stream: spec.stream }, "Consuming events");
     try {
       for await (const message of messages) {
-        await settle(message, await this.options.handle(message.data), {
-          consumer: spec.name,
-          parking: this.options.parking,
-          clock: this.options.clock,
-          logger,
-          parkAfter: this.options.parkAfter ?? 20,
-          retryDelayMs: this.options.retryDelayMs ?? 5000,
-        });
+        // The log lines and the acknowledgement are in the trace too.
+        await processInTrace({ subject: message.subject, traceparent: traceparentOf(message) }, async (handling) =>
+          settle(message, await this.options.handle(message.data, handling), {
+            consumer: spec.name,
+            parking: this.options.parking,
+            clock: this.options.clock,
+            logger,
+            parkAfter: this.options.parkAfter ?? 20,
+            retryDelayMs: this.options.retryDelayMs ?? 5000,
+          }),
+        );
       }
     } finally {
       this.messages = null;
