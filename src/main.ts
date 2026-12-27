@@ -12,6 +12,7 @@ import { SchemaRecheck } from "./adapters/postgres/schema-recheck.js";
 import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { RuntimeConfig } from "./adapters/runtime-config.js";
 import { systemClock } from "./adapters/system.js";
+import { traceDatabase } from "./adapters/tracing/database.js";
 import { startTracing } from "./adapters/tracing/tracing.js";
 import { ConfigError, loadConfig, runtimeKeysInEnv } from "./config.js";
 import type { Config } from "./config.js";
@@ -113,6 +114,7 @@ async function start(): Promise<void> {
   await runtime.start();
 
   const pool = config.databaseUrl === null ? null : createPool(config.databaseUrl, config.databasePoolMax, logger);
+  if (pool !== null) traceDatabase(pool);
   let store: Store;
   let recheck: SchemaRecheck | null = null;
   if (pool === null || config.databaseUrl === null) {

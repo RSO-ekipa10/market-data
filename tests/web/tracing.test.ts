@@ -137,11 +137,13 @@ describe("the tracing in src/main.ts", () => {
   // It listens on ports and ends the process, so no test runs it; its text is checked instead.
   const main = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8").replace(/\s+/g, " ");
 
-  it("goes to the configured address, is attached to the application and the consumers and stops last", () => {
+  it("goes to the configured address, is attached to the application, the consumers and the database pool, and stops last", () => {
     expect(main).toContain("endpoint: config.tracesEndpoint, tenantOf: tenantOfRequest, refusedOnPurpose: refusedWhilePaused,");
     expect(main).toMatch(/buildApp\(\{ logger, metrics, tracing,/);
     expect(main).toContain("(data, handling) => handleTenantMessage(data, { consumer: TENANTS_CONSUMER.name, tenants, logger, handling })");
     expect(main).toContain("(data, handling) => handleMarketMessage(data, { consumer: spec.name, events, logger, handling })");
+    // Before anything asks the pool for a connection.
+    expect(main).toMatch(/createPool\(config\.databaseUrl, config\.databasePoolMax, logger\); if \(pool !== null\) traceDatabase\(pool\);/);
     expect(main).toMatch(/stopTracing: \(\) => tracing\.stop\(\), \}, \{ logger,/);
   });
 });

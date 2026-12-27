@@ -295,13 +295,17 @@ fails when it equals `service.port`.
 ## Traces
 
 A trace shows one request on its way through the services and where its time went. The service takes part with
-OpenTelemetry (ADR-072), so one order can be followed from trading into the read model; the folder [`src/adapters/tracing`](src/adapters/tracing/tracing.ts) is the same in the Node
-services of the platform.
+OpenTelemetry (ADR-072), so one order can be followed from trading into the read model; the folder [`src/adapters/tracing`](src/adapters/tracing/tracing.ts) is the module of the other
+Node services with two changes: a message without a trace starts one (`consumed.ts`), and a statement is named without
+the tenant's schema (`database.ts`).
 
 | Span | Made for | Attributes besides the status |
 |---|---|---|
 | `GET /v1/market-data/markets/:marketId` | each request, from its arrival to the end of its answer; `GET` alone when no route was found | `http.request.method`, `http.route`, `http.response.status_code`, `tenant.id` (of the checked token) |
 | `process si.chance.trading.TradeExecuted.v1` | each delivery of an event, from the broker's hands to the acknowledgement; `process` alone for a message that is no event | `messaging.system`, `messaging.operation.name`, `messaging.operation.type`, `messaging.destination.name` (the subject), `messaging.message.id` (the event's) |
+| `SELECT market_summaries`, `SELECT set_config`, `COMMIT` | each statement: what it does and to which table, or which function it calls; the read of a price history starts from `unnest`, so it is `SELECT unnest` | `db.system.name`, `db.operation.name`, `db.collection.name` |
+| `pool.connect` | the wait for a connection of the pool; long ones mean that the pool is the bottleneck | `db.system.name` |
+| `inbox-purge` | each purge of the inbox, a trace of its own | none |
 | `GET identity` | each fetch of the signing keys | `http.request.method`, `server.address`, `server.port`, `http.response.status_code` |
 
 - **The caller's trace goes on** when the request has a `traceparent` (W3C). Without one, with two or with one that cannot
@@ -321,10 +325,12 @@ services of the platform.
 - **All are kept**, unless the `traceparent` says that its trace is not (the sampled flag).
 - **A store that is slow or gone** costs neither a request nor an event anything: at most 2048 spans wait, a batch is given up after 5 s and the
   shutdown waits 2 s for the last one. The log has one line when it starts and one when it is over.
-- **What is left out.** No span has a URL with its ids and filters, a header, a token, a user id or anything of an
+- **What is left out.** No span has a statement or its values, a URL with its ids and filters, a header, a token, a user id or anything of an
   event's data, share links included. A failed span has the
   code or the class of the error (`error.type`), never its message.
-- **No span** for the probes, for `/metrics`, for the wait for the next event and for the [commands](#commands).
+- **No span** for the probes, for `/metrics`, for the wait for the next event, for the
+  migrations of the start and the looks through all schemas after it, and for the [commands](#commands). A schema brought
+  up to date at a tenant's first use is in the trace of that request or event.
 
 ## Shutdown
 

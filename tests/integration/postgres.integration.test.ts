@@ -9,11 +9,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS_DIRS, MIGRATION_LOCK_KEY, runMigrations } from "../../src/adapters/postgres/migrate.js";
 import type { MigrationFolders } from "../../src/adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "../../src/adapters/postgres/postgres-store.js";
+import { traceDatabase } from "../../src/adapters/tracing/database.js";
+import { inSpan } from "../../src/adapters/tracing/span.js";
+import { startTracing } from "../../src/adapters/tracing/tracing.js";
 import { tenantSchemaName } from "../../src/domain/tenant.js";
 import { applyToVersion } from "../../src/usecases/apply-event.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
 import { RAIN, marketOpened, minute, projected } from "../support/fakes.js";
 import { describeStore } from "../support/store-contract.js";
+import { startTraceStore } from "../support/traces.js";
 
 // Needs a running Docker daemon: `npm run test:integration`. Not part of `npm test`.
 
@@ -227,5 +231,33 @@ describe("the schema", () => {
     await tenant!.transaction(({ writer }) => applyToVersion(writer, 1, projected(marketOpened())));
     expect((await pool.query(`SELECT to_regclass('${tenantSchemaName(id)}.other') AS t`)).rows[0]).toEqual({ t: `${tenantSchemaName(id)}.other` });
     expect(await tenant!.direct.queries.findMarket(RAIN)).not.toBeNull();
+  });
+});
+
+describe("the traces of the PostgreSQL store", () => {
+  it("name each statement and the wait for a connection, without a value or the tenant's schema", async () => {
+    const id = tenantId(9);
+    const traced = createPool(container.getConnectionUri(), 2, logger);
+    traceDatabase(traced);
+    const traces = await startTraceStore();
+    const tracing = await startTracing({ service: "market-data", version: "test", endpoint: traces.url, tenantOf: () => null, logger });
+    try {
+      const own = new PostgresStore(traced, logger);
+      await inSpan("work", {}, async () => {
+        const tenant = await own.ensureTenant(id, minute(0));
+        await tenant.transaction((data) => data.inbox.markProcessed({ consumer: "private-consumer", eventId: id, eventType: "a.v1", processedAt: minute(0) }));
+        await tenant.direct.queries.findMarket(RAIN);
+      });
+      await tracing.stop();
+
+      const names = traces.spans().map(({ name }) => name);
+      expect(names).toEqual(expect.arrayContaining(["SELECT shared.tenant_registry", "pool.connect", "BEGIN", "INSERT shared.inbox", "COMMIT", "SELECT market_summaries", "work"]));
+      expect(new Set(traces.spans().map(({ traceId }) => traceId)).size).toBe(1);
+      for (const secret of ["private", RAIN, id, tenantSchemaName(id)]) expect(traces.raw()).not.toContain(secret);
+    } finally {
+      await traced.end();
+      await tracing.stop();
+      await traces.close();
+    }
   });
 });
