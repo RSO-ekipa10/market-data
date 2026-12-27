@@ -19,6 +19,8 @@ export type ShutdownSteps = {
   closeEvents: () => Promise<void>;
   /** Ends the last work on the schemas and the database pool, when there is one. */
   closeDatabase: () => Promise<void>;
+  /** Sends the traces of all of the above, for a limited time. */
+  stopTracing: () => Promise<void>;
 };
 
 export type ShutdownOptions = {
@@ -48,8 +50,9 @@ export function registerShutdownSignals(
   }
 }
 
-// Dependents are closed before what they use: the server first, the database last.
-const CLOSE_ORDER = ["closeServer", "stopConsumers", "stopMaintenance", "stopRuntimeConfig", "closeEvents", "closeDatabase"] as const;
+// Dependents are closed before what they use: the server first, the database last. The tracing
+// sees them all end.
+const CLOSE_ORDER = ["closeServer", "stopConsumers", "stopMaintenance", "stopRuntimeConfig", "closeEvents", "closeDatabase", "stopTracing"] as const;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

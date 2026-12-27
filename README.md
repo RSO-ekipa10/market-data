@@ -225,6 +225,8 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `GRAPHQL_INTROSPECTION` | `false` (`true` when `APP_ENV=local`) | Whether the GraphQL endpoint answers `__schema` and `__type` |
 | `GRAPHQL_MAX_DEPTH` | `5` | The deepest query it runs, 1 to 10 |
 | `GRAPHQL_MAX_COMPLEXITY` | `5000` | The costliest query it runs, 10 to 100000. It also bounds the rows one query holds in memory, so raise it only together with the memory limit |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Where the traces go, e.g. `http://tempo:4318`: the base address of a receiver of OTLP over HTTP. Without it none are sent (see "Traces") |
+| `SERVICE_VERSION` | `unknown` | The running version, named in the traces. The image sets it itself, from its build argument `VERSION` (the commit) |
 | `RUNTIME_CONFIG_FILE` | none | The file with the runtime keys; the chart sets it |
 | `RUNTIME_CONFIG_POLL_MS` | `10000` | How often it is read again, 1000 to 3600000 |
 
@@ -290,6 +292,50 @@ In the chart the port is `metrics.port`: it becomes `METRICS_PORT`, the containe
 `prometheus.io/scrape`, `prometheus.io/port` and `prometheus.io/path`. The Service does not expose it, and rendering
 fails when it equals `service.port`.
 
+## Traces
+
+A trace shows one request on its way through the services and where its time went. The service takes part with
+OpenTelemetry (ADR-072), so one order can be followed from trading into the read model; the folder [`src/adapters/tracing`](src/adapters/tracing/tracing.ts) is the module of the other
+Node services with two changes: a message without a trace starts one (`consumed.ts`), and a statement is named without
+the tenant's schema (`database.ts`).
+
+| Span | Made for | Attributes besides the status |
+|---|---|---|
+| `GET /v1/market-data/markets/:marketId` | each request, from its arrival to the end of its answer; `GET` alone when no route was found | `http.request.method`, `http.route`, `http.response.status_code`, `tenant.id` (of the checked token) |
+| `process si.chance.trading.TradeExecuted.v1` | each delivery of an event, from the broker's hands to the acknowledgement; `process` alone for a message that is no event | `messaging.system`, `messaging.operation.name`, `messaging.operation.type`, `messaging.destination.name` (the subject), `messaging.message.id` (the event's) |
+| `SELECT market_summaries`, `SELECT set_config`, `COMMIT` | each statement: what it does and to which table, or which function it calls; the read of a price history starts from `unnest`, so it is `SELECT unnest` | `db.system.name`, `db.operation.name`, `db.collection.name` |
+| `pool.connect` | the wait for a connection of the pool; long ones mean that the pool is the bottleneck | `db.system.name` |
+| `inbox-purge` | each purge of the inbox, a trace of its own | none |
+| `GET identity` | each fetch of the signing keys | `http.request.method`, `server.address`, `server.port`, `http.response.status_code` |
+
+- **The caller's trace goes on** when the request has a `traceparent` (W3C). Without one, with two or with one that cannot
+  be read, the request starts a trace of its own.
+- **Events.** The publishers send the `traceparent` of the request that wrote the event as a header of the message, never in
+  the event, and the span hangs on the one that published it: the time between the two is the time the event waited. An
+  event given back to the broker has a failed span for each try, a message that is parked or skipped a failed one with
+  `not_an_event`. A message whose header is missing, repeated or not readable is handled like any other, in a trace of
+  its own.
+- **GraphQL.** Every query is a span `POST /v1/market-data/graphql`: neither its text nor its variables nor its operation
+  name is in it, since the caller writes all three. A query with a failed field answers 200, so its span has not failed;
+  `graphql_errors_total` counts those.
+- **A paused history** (`HISTORY_ENABLED`) is a 503 for the caller but no failed span.
+- **From the log to the trace.** Every line written inside a trace has `trace_id` and `span_id`.
+- **Where they go.** To `OTEL_EXPORTER_OTLP_ENDPOINT` with OTLP over HTTP, in batches every 2 s and beside the work. Without
+  it nothing is sent and the SDK is not loaded; the log lines still name the trace a request or an event came with.
+- **All are kept**, unless the `traceparent` says that its trace is not (the sampled flag).
+- **A store that is slow or gone** costs neither a request nor an event anything: at most 2048 spans wait, a batch is given up after 5 s and the
+  shutdown waits 2 s for the last one. The log has one line when it starts and one when it is over.
+- **What is left out.** No span has a statement or its values, a URL with its ids and filters, a header, a token, a user id or anything of an
+  event's data, share links included. A failed span has the
+  code or the class of the error (`error.type`), never its message.
+- **In the chart** the address is the value `tracing.endpoint`, empty by default and rendered as
+  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. The NetworkPolicy then also opens the way out to the namespace
+  `networkPolicy.egress.tempo.namespaceLabels` (`monitoring`) on the port `networkPolicy.egress.tempo.port` (4318);
+  rendering fails when that is not the port of the address, since the traces would vanish without a word.
+- **No span** for the probes, for `/metrics`, for the wait for the next event, for the
+  migrations of the start and the looks through all schemas after it, and for the [commands](#commands). A schema brought
+  up to date at a tenant's first use is in the trace of that request or event.
+
 ## Shutdown
 
 On SIGTERM (Kubernetes) or SIGINT the service shuts down in two parts, so that a rolling deploy does not fail requests
@@ -298,7 +344,7 @@ that were already on their way:
 1. **Drain.** `GET /health/ready` answers `503` from this moment. The service keeps serving requests for
    `SHUTDOWN_DELAY_MS` (default 5 seconds), the time the load balancer needs to take the Pod out of rotation.
 2. **Close.** The HTTP server stops accepting requests and finishes the ones in flight, the metrics listener closes, the consumers finish the message
-   in hand, then the process exits with `0`. If closing takes more than 10 seconds after the delay, it exits with `1`.
+   in hand, the last traces are sent (for 2 seconds at most), then the process exits with `0`. If closing takes more than 10 seconds after the delay, it exits with `1`.
 
 The delay is limited to 15 seconds, so delay plus close always ends inside the 30 seconds Kubernetes allows before it
 sends SIGKILL.
@@ -353,7 +399,8 @@ The integration tests also run two consumers on one durable and check that each 
 
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
 `helm template market-data helm -f helm/values-prod.yaml` through `kubeconform -strict`.
-The prod values render the NetworkPolicy too.
+The prod values render the NetworkPolicy too. `tests/chart.test.ts` also renders it with and without the address of the
+traces where `helm` is installed.
 
 ## Layout
 
@@ -361,7 +408,7 @@ The prod values render the NetworkPolicy too.
 |---|---|---|
 | `src/domain` | How consumed events are read, the projection rules, history candles, units, tenant schema names | nothing |
 | `src/usecases` | The ports, giving a new tenant its schema, recording and projecting a consumed event, rebuilding the read model, the market, list and history reads | the domain |
-| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the runtime-file watcher, the inbox purge, the metrics, the clock | the domain, the use cases and their ports |
+| `src/adapters` | The PostgreSQL store and migrator, the in-memory store, the JetStream consumer and its message handlers, the runtime-file watcher, the inbox purge, the metrics, the traces, the clock | the domain, the use cases and their ports |
 | `migrations` | The SQL of the shared schema and of a tenant schema | |
 | `contracts` | The HTTP API (OpenAPI), the GraphQL schema, the consumed events (AsyncAPI) and copies of the publishers' contracts | |
 | `src/web` | The Fastify app, token checks, routes (the local events route among them) and their schemas, problem details; in `graphql`, the GraphQL endpoint with its resolvers, errors and limits | the domain, the use cases |
@@ -419,7 +466,7 @@ The chart (`helm`) creates a Deployment, in prod its HorizontalPodAutoscaler, a 
 the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. With `networkPolicy.enabled`, as in production, it also creates a
 NetworkPolicy: the port then admits only the API gateway and that smoke test, and the metrics port admits only the
 namespace `networkPolicy.metrics.namespace` (`monitoring`), and the Pods reach only PostgreSQL, NATS,
-the identity provider and DNS. The release carries `image.digest`, so a
+the identity provider, DNS and, when `tracing.endpoint` is set, the store of the traces. The release carries `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
 

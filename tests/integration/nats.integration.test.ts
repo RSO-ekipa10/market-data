@@ -1,6 +1,6 @@
 import { AckPolicy, DeliverPolicy, jetstream, jetstreamManager } from "@nats-io/jetstream";
 import type { JetStreamClient, JetStreamManager } from "@nats-io/jetstream";
-import { connect, nanos } from "@nats-io/transport-node";
+import { connect, headers, nanos } from "@nats-io/transport-node";
 import type { NatsConnection } from "@nats-io/transport-node";
 import { GenericContainer, Wait } from "testcontainers";
 import type { StartedTestContainer } from "testcontainers";
@@ -9,8 +9,10 @@ import { JetStreamConsumer, MARKETS_CONSUMER, TENANTS_CONSUMER, TRADING_CONSUMER
 import type { ConsumerSpec, JetStreamConsumerOptions } from "../../src/adapters/nats/jetstream-consumer.js";
 import { handleMarketMessage, handleTenantMessage } from "../../src/adapters/nats/message-handlers.js";
 import type { Verdict } from "../../src/adapters/nats/message-handlers.js";
+import { startTracing } from "../../src/adapters/tracing/tracing.js";
 import { createCore } from "../support/core.js";
 import { ACME, RAIN, marketOpened, tenantCreated, tradeExecuted } from "../support/fakes.js";
+import { startTraceStore } from "../support/traces.js";
 
 // Needs a running Docker daemon: `npm run test:integration`. The streams belong to the publishers, so each test creates
 // the ones it needs as they would.
@@ -193,18 +195,40 @@ describe("JetStreamConsumer", () => {
     expect(second).not.toEqual([]);
   });
 
+  it("handles an event in the trace that its header names", async () => {
+    const [traceId, publishing] = ["0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331"];
+    const traces = await startTraceStore();
+    const { logger } = core;
+    const tracing = await startTracing({ service: "market-data", version: "test", endpoint: traces.url, tenantOf: () => null, logger });
+    try {
+      await createStream(TRADING_CONSUMER);
+      const sent = headers();
+      sent.set("traceparent", `00-${traceId}-${publishing}-01`);
+      await publisher.publish(SUBJECT, new TextEncoder().encode(JSON.stringify(tradeExecuted(1, 450_000))), { headers: sent });
+      const consumer = start(TRADING_CONSUMER, { handle: (data, handling) => handleMarketMessage(data, { consumer: "trading", events: core.recording, logger, handling }) });
+      await waitUntil(settled(TRADING_CONSUMER));
+      await consumer.stop();
+      await tracing.stop();
+
+      expect(traces.spans()).toEqual([expect.objectContaining({ name: "process si.chance.trading.TradeExecuted.v1", kind: "consumer", traceId, parentSpanId: publishing, failed: false })]);
+    } finally {
+      await tracing.stop();
+      await traces.close();
+    }
+  });
+
   it("builds a market whose events come before the event that creates its tenant", async () => {
     for (const spec of ALL) await createStream(spec);
     await publish(SUBJECT, JSON.stringify(tradeExecuted(1, 450_000)));
     await publish(`chance.markets.MarketOpened.${ACME}`, JSON.stringify(marketOpened()));
     const { logger } = core;
     for (const spec of [TRADING_CONSUMER, MARKETS_CONSUMER]) {
-      start(spec, { handle: (data) => handleMarketMessage(data, { consumer: spec.name, events: core.recording, logger }) });
+      start(spec, { handle: (data, handling) => handleMarketMessage(data, { consumer: spec.name, events: core.recording, logger, handling }) });
     }
     for (const spec of [TRADING_CONSUMER, MARKETS_CONSUMER]) await waitUntil(settled(spec));
 
     await publish(`chance.tenants.TenantCreated.${ACME}`, JSON.stringify(tenantCreated()));
-    start(TENANTS_CONSUMER, { handle: (data) => handleTenantMessage(data, { consumer: "tenants", tenants: core.provisioning, logger }) });
+    start(TENANTS_CONSUMER, { handle: (data, handling) => handleTenantMessage(data, { consumer: "tenants", tenants: core.provisioning, logger, handling }) });
     await waitUntil(settled(TENANTS_CONSUMER));
 
     const { queries } = (await core.tenant(ACME)).direct;

@@ -1,6 +1,6 @@
 import { STATUS_CODES } from "node:http";
 import type { FastifyError, FastifyInstance, FastifyReply as Reply, FastifyRequest as Request } from "fastify";
-import { Unavailable, UseCaseError, ValidationFailed } from "../usecases/errors.js";
+import { HistoryPaused, Unavailable, UseCaseError, ValidationFailed } from "../usecases/errors.js";
 import type { FieldError, UseCaseErrorKind } from "../usecases/errors.js";
 
 // Errors become HTTP answers in this file only, as RFC 9457 problem details. The GraphQL endpoint takes the code and
@@ -190,11 +190,17 @@ export function notFoundHandler(request: Request, reply: Reply): Reply {
   return sendProblem(reply, toProblem(request, { status: 404, code: "not_found", detail: "No such resource" }));
 }
 
+const paused = new WeakSet<Request>();
+
+/** Whether the request asked for the history while it is paused: a 503 for the caller, and no failure of the service. */
+export const refusedWhilePaused = (request: Request): boolean => paused.has(request);
+
 export function registerProblemHandlers(app: FastifyInstance, isUnavailable?: IsUnavailable): void {
   app.setNotFoundHandler(notFoundHandler);
   app.setErrorHandler((error: FastifyError | HttpError | UseCaseError, request, reply) => {
     const described = describeError(error, isUnavailable);
     logFailure(request.log, described, error);
+    if (error instanceof HistoryPaused) paused.add(request);
     const { status, code, detail, details, errors } = described;
     return sendProblem(reply, toProblem(request, { status, code, detail, details, errors }), described.headers);
   });

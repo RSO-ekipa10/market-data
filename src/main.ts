@@ -12,6 +12,8 @@ import { SchemaRecheck } from "./adapters/postgres/schema-recheck.js";
 import { databaseUnavailable } from "./adapters/postgres/unavailable.js";
 import { RuntimeConfig } from "./adapters/runtime-config.js";
 import { systemClock } from "./adapters/system.js";
+import { traceDatabase } from "./adapters/tracing/database.js";
+import { startTracing } from "./adapters/tracing/tracing.js";
 import { ConfigError, loadConfig, runtimeKeysInEnv } from "./config.js";
 import type { Config } from "./config.js";
 import { createLogger } from "./logger.js";
@@ -27,6 +29,7 @@ import { RecordEvent } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
 import { tenantOfRequest } from "./web/auth.js";
 import { ERROR_CODES } from "./web/graphql/errors.js";
+import { refusedWhilePaused } from "./web/problems.js";
 
 // Composition root: the only place that wires configuration, logger, store, consumers and web application together.
 
@@ -66,9 +69,9 @@ function buildConsumers(url: string | null, store: Store, meter: ProjectionMeter
     new JetStreamConsumer({ url, spec, handle, parking: store.direct.parking, clock: systemClock, logger });
 
   return [
-    consumer(TENANTS_CONSUMER, (data) => handleTenantMessage(data, { consumer: TENANTS_CONSUMER.name, tenants, logger })),
+    consumer(TENANTS_CONSUMER, (data, handling) => handleTenantMessage(data, { consumer: TENANTS_CONSUMER.name, tenants, logger, handling })),
     ...[MARKETS_CONSUMER, TRADING_CONSUMER].map((spec) =>
-      consumer(spec, (data) => handleMarketMessage(data, { consumer: spec.name, events, logger })),
+      consumer(spec, (data, handling) => handleMarketMessage(data, { consumer: spec.name, events, logger, handling })),
     ),
   ];
 }
@@ -89,6 +92,14 @@ async function start(): Promise<void> {
   const logger = createLogger(config.logLevel);
   const started = exitWhileStarting(process, logger, (code) => process.exit(code));
   logger.info({ appEnv: config.appEnv }, "Starting market-data");
+  const tracing = await startTracing({
+    service: "market-data",
+    version: config.version,
+    endpoint: config.tracesEndpoint,
+    tenantOf: tenantOfRequest,
+    refusedOnPurpose: refusedWhilePaused,
+    logger,
+  });
 
   const runtime = new RuntimeConfig({
     file: config.runtimeConfigFile,
@@ -103,6 +114,7 @@ async function start(): Promise<void> {
   await runtime.start();
 
   const pool = config.databaseUrl === null ? null : createPool(config.databaseUrl, config.databasePoolMax, logger);
+  if (pool !== null) traceDatabase(pool);
   let store: Store;
   let recheck: SchemaRecheck | null = null;
   if (pool === null || config.databaseUrl === null) {
@@ -136,6 +148,7 @@ async function start(): Promise<void> {
   const app = buildApp({
     logger,
     metrics,
+    tracing,
     onGraphqlError: marketData.graphqlError,
     health: {
       ping: () => store.ping(),
@@ -184,6 +197,7 @@ async function start(): Promise<void> {
         await recheck?.stop();
         await pool?.end();
       },
+      stopTracing: () => tracing.stop(),
     },
     { logger, delayMs: config.shutdownDelayMs, exit: (code) => process.exit(code) },
   );

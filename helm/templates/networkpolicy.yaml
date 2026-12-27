@@ -2,8 +2,8 @@
 {{- $policy := .Values.networkPolicy }}
 # In: on the HTTP port the API gateway and the smoke test Pod of this release; no other service calls this one. On the
 # metrics port the namespace of Prometheus.
-# Out: PostgreSQL, NATS, the identity provider (its signing keys) and DNS. A command run with "kubectl exec" is inside
-# the service's Pod, so the same rules hold for it.
+# Out: PostgreSQL, NATS, the identity provider (its signing keys), DNS and, when tracing.endpoint is set, the namespace of
+# the store for the traces. A command run with "kubectl exec" is inside the service's Pod, so the same rules hold for it.
 # The smoke test Pod has the same selector labels but must reach the Service, so the policy does not select it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -48,6 +48,18 @@ spec:
               {{- toYaml .podLabels | nindent 14 }}
       ports:
         - {port: {{ .port }}, protocol: TCP}
+    {{- end }}
+    {{- with $.Values.tracing.endpoint }}
+    {{- $port := regexFind ":[0-9]+$" (urlParse .).host | trimPrefix ":" | default (hasPrefix "https:" . | ternary "443" "80") }}
+    {{- if ne $port (toString $policy.egress.tempo.port) }}
+    {{- fail (printf "networkPolicy.egress.tempo.port must be the port of tracing.endpoint, %s" $port) }}
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $policy.egress.tempo.namespaceLabels | nindent 14 }}
+      ports:
+        - {port: {{ $policy.egress.tempo.port }}, protocol: TCP}
     {{- end }}
     - to:
         - namespaceSelector:

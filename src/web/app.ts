@@ -4,6 +4,7 @@ import type { GraphqlSettings } from "../usecases/ports/runtime.js";
 import { authenticate } from "./auth.js";
 import type { AuthOptions } from "./auth.js";
 import { createBaseApp } from "./context.js";
+import type { AppTracing } from "./context.js";
 import type { IsUnavailable } from "./problems.js";
 import { registerGraphqlEndpoint } from "./graphql/endpoint.js";
 import { registerHealthRoutes, type HealthChecks } from "./routes/health.js";
@@ -20,6 +21,8 @@ export interface WebDeps {
   graphql: GraphqlSettings;
   /** Records the request metrics; without it none are recorded. */
   metrics?: { attach(app: FastifyInstance): void };
+  /** Traces the requests; optional like the metrics. */
+  tracing?: AppTracing;
   /** Told the code of every error in an answer of the GraphQL endpoint. */
   onGraphqlError?: (code: string) => void;
   /** Adds POST /local/events; only a local run without a broker passes it. */
@@ -30,8 +33,8 @@ export interface WebDeps {
 const MAX_BODY_BYTES = 16_384;
 
 /** Assembles the application without starting it; tests drive it through app.inject. */
-export function buildApp({ logger, health, isUnavailable, auth, useCases, graphql, metrics, onGraphqlError = () => {}, local }: WebDeps): FastifyInstance {
-  const app = createBaseApp({ bodyLimit: MAX_BODY_BYTES, logger, isUnavailable });
+export function buildApp({ logger, health, isUnavailable, auth, useCases, graphql, metrics, tracing, onGraphqlError = () => {}, local }: WebDeps): FastifyInstance {
+  const app = createBaseApp({ bodyLimit: MAX_BODY_BYTES, logger, isUnavailable, tracing });
   metrics?.attach(app);
   registerHealthRoutes(app, health);
   const authenticateUser = authenticate(auth);

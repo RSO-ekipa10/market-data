@@ -58,6 +58,10 @@ export interface Config {
   port: number;
   /** Where GET /metrics listens; never the API port. */
   metricsPort: number;
+  /** The running version (SERVICE_VERSION), named in the traces. */
+  version: string;
+  /** Where the traces go (OTLP over HTTP); null sends none. */
+  tracesEndpoint: string | null;
   logLevel: string;
   shutdownDelayMs: number;
   /** Null only when isLocal: data is then kept in memory. */
@@ -202,8 +206,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const runtimeConfigFile = reader.string("RUNTIME_CONFIG_FILE") ?? null;
   const runtimeConfigPollMs = reader.int("RUNTIME_CONFIG_POLL_MS", 10_000, { min: 1000, max: 3_600_000 });
 
+  const version = reader.string("SERVICE_VERSION") ?? "unknown";
+  const tracesEndpoint = reader.url("OTEL_EXPORTER_OTLP_ENDPOINT", ["http:", "https:"]);
+
   if (reader.problems.length > 0) throw new ConfigError(reader.problems);
-  return { appEnv, isLocal, port, metricsPort, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, runtimeConfigFile, runtimeConfigPollMs, auth, history, graphql };
+  return { appEnv, isLocal, port, metricsPort, version, tracesEndpoint, logLevel, shutdownDelayMs, databaseUrl, databasePoolMax, natsUrl, runtimeConfigFile, runtimeConfigPollMs, auth, history, graphql };
 }
 
 /** The runtime keys that the environment sets. */

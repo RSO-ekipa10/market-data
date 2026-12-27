@@ -1,5 +1,6 @@
 import { pino, stdSerializers } from "pino";
 import type { DestinationStream, Logger } from "pino";
+import { traceMixin } from "./adapters/tracing/log.js";
 
 // Credentials can show up at several depths of a logged request; all of them are masked (ADR-026).
 const SECRET_PATHS = ["authorization", "*.authorization", "headers.authorization", "req.headers.authorization", "req.headers.cookie"];
@@ -15,12 +16,13 @@ function withoutRawPacket(error: unknown): unknown {
   return serialized;
 }
 
-/** JSON logger with an ISO timestamp and the service name on every line. */
+/** JSON logger with an ISO timestamp and the service name on every line, and in one written inside a trace trace_id and span_id. */
 export function createLogger(level: string, destination?: DestinationStream): Logger {
   return pino(
     {
       level,
       timestamp: pino.stdTimeFunctions.isoTime,
+      mixin: traceMixin,
       serializers: { err: withoutRawPacket },
       redact: { paths: SECRET_PATHS, censor: "[redacted]" },
       base: { service: "market-data" },

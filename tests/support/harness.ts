@@ -12,6 +12,7 @@ import type { GraphqlSettings, HistoryRules } from "../../src/usecases/ports/run
 import { buildApp } from "../../src/web/app.js";
 import { tenantOfRequest } from "../../src/web/auth.js";
 import type { AuthOptions } from "../../src/web/auth.js";
+import type { AppTracing } from "../../src/web/context.js";
 import { ERROR_CODES } from "../../src/web/graphql/errors.js";
 import { createCore } from "./core.js";
 import { tenantCreated } from "./fakes.js";
@@ -21,7 +22,7 @@ import { createIdentity } from "./tokens.js";
  * The application over a memory store that holds the tenant ACME, with an in-memory log, health checks that a test can
  * flip and tokens signed by a key of the run.
  */
-export async function createHarness(options: { getKey?: AuthOptions["getKey"]; local?: boolean; graphql?: Partial<GraphqlSettings>; logLevel?: string } = {}) {
+export async function createHarness(options: { getKey?: AuthOptions["getKey"]; local?: boolean; graphql?: Partial<GraphqlSettings>; logLevel?: string; tracing?: AppTracing } = {}) {
   const core = createCore();
   await core.createTenant(tenantCreated());
   const identity = await createIdentity();
@@ -41,6 +42,7 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
   const app = buildApp({
     logger: createLogger(options.logLevel ?? "info", logSink),
     metrics,
+    tracing: options.tracing,
     onGraphqlError: marketData.graphqlError,
     health: {
       ping: () => (state.pingError ? Promise.reject(state.pingError) : Promise.resolve()),

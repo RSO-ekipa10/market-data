@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INBOX_RETENTION_MS, InboxPurge } from "../../src/adapters/maintenance.js";
 import { MemoryStore } from "../../src/adapters/memory/memory-store.js";
+import { startTracing } from "../../src/adapters/tracing/tracing.js";
 import { RecordingLogger } from "../support/core.js";
 import { START } from "../support/fakes.js";
+import { startTraceStore } from "../support/traces.js";
 
 const HOUR = 60 * 60_000;
 
@@ -46,5 +48,31 @@ describe("the inbox purge", () => {
     await purge.stop();
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(forget).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the traces of the inbox purge", () => {
+  it("are one for each purge, failed with the class of the error, never its message", async () => {
+    const traces = await startTraceStore();
+    const tracing = await startTracing({ service: "market-data", version: "test", endpoint: traces.url, tenantOf: () => null, logger: new RecordingLogger() });
+    const { inbox } = new MemoryStore().direct;
+    const clock = { now: () => START };
+    const once = async (): Promise<void> => {
+      const purge = new InboxPurge({ inbox, clock, logger: new RecordingLogger() });
+      purge.start();
+      await purge.stop();
+    };
+
+    await once();
+    vi.spyOn(inbox, "forgetBefore").mockRejectedValueOnce(Object.assign(new Error("private-address"), { code: "ECONNREFUSED" }));
+    await once();
+    await tracing.stop();
+
+    const [good, bad] = traces.spans();
+    expect(good).toMatchObject({ name: "inbox-purge", parentSpanId: null, failed: false });
+    expect(bad).toMatchObject({ name: "inbox-purge", parentSpanId: null, failed: true, attributes: { "error.type": "ECONNREFUSED" } });
+    expect(bad?.traceId).not.toBe(good?.traceId);
+    expect(traces.raw()).not.toContain("private");
+    await traces.close();
   });
 });

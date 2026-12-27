@@ -52,6 +52,12 @@ service:
 metrics:
   port: 9464
 
+# Where the traces go: the base address of a receiver of OTLP over HTTP, e.g. http://tempo.monitoring:4318. Rendered as
+# OTEL_EXPORTER_OTLP_ENDPOINT; empty, the service sends none. The NetworkPolicy lets the Pods reach it through
+# networkPolicy.egress.tempo, whose port has to be the one of this address.
+tracing:
+  endpoint: ""
+
 image:
   pullPolicy: IfNotPresent
   repository: docker.io/example/market-data
@@ -87,7 +93,7 @@ probes:
 
 # Admits only the API gateway to the port and lets the Pods reach only what they use. It needs a network policy engine in
 # the cluster and labels that match the shared Pods: a label that matches nothing blocks the service. The destinations run
-# in the release's namespace; a database outside the cluster would need an ipBlock instead.
+# in the release's namespace, the store of the traces in its own; a database outside the cluster would need an ipBlock instead.
 networkPolicy:
   enabled: false
   gatewayNamespaceLabels:
@@ -108,6 +114,11 @@ networkPolicy:
       podLabels:
         app.kubernetes.io/name: identity
       port: 8080
+    # The store of the traces, any Pod of its namespace. Rendered only when tracing.endpoint is set.
+    tempo:
+      namespaceLabels:
+        kubernetes.io/metadata.name: monitoring
+      port: 4318
     dnsNamespaceLabels:
       kubernetes.io/metadata.name: kube-system
   # Where Prometheus runs: every Pod of this namespace may reach the metrics port.

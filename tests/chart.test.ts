@@ -1,5 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { parse, parseAllDocuments } from "yaml";
 
 // Neither helm lint nor kubeconform notices when the digest handling disappears, so it is pinned here.
 
@@ -64,6 +68,59 @@ describe("chart network policy", () => {
     expect(fileText("helm/values.yaml")).toMatch(/^networkPolicy:\r?\n {2}enabled: false$/m);
     expect(fileText("helm/values-prod.yaml")).toMatch(/^networkPolicy:\r?\n {2}enabled: true$/m);
     expect(fileText("helm/templates/networkpolicy.yaml")).toContain("operator: NotIn, values: [smoke-test]");
+  });
+});
+
+describe("chart traces", () => {
+  type Schema = { properties: { tracing: { properties: { endpoint: { pattern: string } } }; env: { propertyNames: { not: { enum: string[] } } } } };
+  type Values = { tracing: { endpoint: string }; networkPolicy: { egress: { tempo: object } } };
+  const values = parse(fileText("helm/values.yaml")) as Values;
+  const schema = JSON.parse(fileText("helm/values.schema.json")) as Schema;
+
+  it("go nowhere by default, and to an address that env cannot set a second time", () => {
+    expect(values.tracing).toEqual({ endpoint: "" });
+    expect(fileText("helm/templates/configmap.yaml")).toMatch(/\{\{- with \.Values\.tracing\.endpoint \}\}\s+OTEL_EXPORTER_OTLP_ENDPOINT: \{\{ quote \. \}\}\s+\{\{- end \}\}/);
+    expect(schema.properties.env.propertyNames.not.enum).toEqual(expect.arrayContaining(["OTEL_EXPORTER_OTLP_ENDPOINT", "SERVICE_VERSION"]));
+    const allowed = new RegExp(schema.properties.tracing.properties.endpoint.pattern);
+    expect(["", "http://tempo.monitoring:4318", "tempo:4318", "http://user:secret@tempo:4318"].map((address) => allowed.test(address))).toEqual([true, true, false, false]);
+  });
+
+  // Without the rule the traces vanish and nothing says so.
+  it("may leave the Pod for the namespace monitoring, by a rule that is there only with an address", () => {
+    expect(values.networkPolicy.egress.tempo).toEqual({ namespaceLabels: { "kubernetes.io/metadata.name": "monitoring" }, port: 4318 });
+    const policy = fileText("helm/templates/networkpolicy.yaml").replace(/\r/g, "");
+    const [before = "", block = ""] = policy.split("    {{- with $.Values.tracing.endpoint }}\n");
+    const rule = block.slice(0, block.lastIndexOf("    {{- end }}\n    - to:"));
+    expect(before).not.toContain("$policy.egress.tempo");
+    expect(rule).toMatch(/- to:\n\s+- namespaceSelector:\n\s+matchLabels:\n\s+\{\{- toYaml \$policy\.egress\.tempo\.namespaceLabels \| nindent 14 \}\}\n\s+ports:\n\s+- \{port: \{\{ \$policy\.egress\.tempo\.port \}\}, protocol: TCP\}/);
+  });
+
+  // The rendered chart, where helm is installed.
+  describe.skipIf(spawnSync("helm", ["version"]).status !== 0)("rendered with the prod values", () => {
+    const render = (endpoint: string) => {
+      const chart = fileURLToPath(new URL("../helm", import.meta.url));
+      const settings = ["env.AUTH_ISSUER=https://chance.example/realms/chance", `tracing.endpoint=${endpoint}`].flatMap((setting) => ["--set", setting]);
+      const { status, stdout, stderr } = spawnSync("helm", ["template", "market-data", chart, "-f", join(chart, "values-prod.yaml"), ...settings], { encoding: "utf8" });
+      const documents = parseAllDocuments(stdout).map((document) => document.toJS() as { kind: string; spec: { egress: object[] }; data: Record<string, string> } | null);
+      return { status, stderr, egress: documents.find((document) => document?.kind === "NetworkPolicy")?.spec.egress ?? [], stdout };
+    };
+    const toTempo = { to: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "monitoring" } } }], ports: [{ port: 4318, protocol: "TCP" }] };
+
+    it("opens the way to the address, and nothing without one", () => {
+      const [without, sending] = [render(""), render("http://tempo.monitoring:4318")];
+      expect(without.egress).toHaveLength(4);
+      expect(without.egress).not.toContainEqual(toTempo);
+      expect(without.stdout).not.toContain("OTEL_EXPORTER_OTLP_ENDPOINT");
+      expect(sending.egress).toHaveLength(5);
+      expect(sending.egress).toContainEqual(toTempo);
+      expect(sending.stdout).toContain('OTEL_EXPORTER_OTLP_ENDPOINT: "http://tempo.monitoring:4318"');
+    });
+
+    it.each([["http://tempo.monitoring:4319", "4319"], ["http://10.0.0.5", "80"], ["https://tempo2", "443"]])("refuses %s, whose port the rule does not open", (endpoint, port) => {
+      const { status, stderr } = render(endpoint);
+      expect(status).not.toBe(0);
+      expect(stderr).toContain(`networkPolicy.egress.tempo.port must be the port of tracing.endpoint, ${port}`);
+    });
   });
 });
 
