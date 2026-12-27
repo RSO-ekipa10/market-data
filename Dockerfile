@@ -27,6 +27,10 @@ COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
 # The GraphQL schema is read at start.
 COPY contracts/graphql ./contracts/graphql
+# The commit this image is built from, for the traces; the service calls an empty one "unknown". Down here, since every
+# layer below an ARG is built again when its value changes.
+ARG VERSION=""
+ENV SERVICE_VERSION=$VERSION
 # The chart also runs the container as a non-root user with a read-only root file system; "node" is the image's own.
 USER node
 # The API and the health probes share this port.

@@ -3,7 +3,7 @@ import { Ajv } from "ajv";
 import type { Options as AjvOptions, SchemaObject } from "ajv";
 import addFormats from "ajv-formats";
 import Fastify from "fastify";
-import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance, FastifyServerOptions } from "fastify";
 import type { Logger as PinoLogger } from "pino";
 import { frameworkErrorHandler, noStoreForApi, registerProblemHandlers } from "./problems.js";
 import type { IsUnavailable } from "./problems.js";
@@ -11,6 +11,12 @@ import type { IsUnavailable } from "./problems.js";
 export interface RegisteredRoute {
   method: string;
   url: string;
+}
+
+/** What tracing needs of the application. */
+export interface AppTracing {
+  fastifyOptions: Pick<FastifyServerOptions, "childLoggerFactory" | "logController">;
+  attach(app: FastifyInstance): void;
 }
 
 declare module "fastify" {
@@ -86,10 +92,11 @@ function correlateRequests(app: FastifyInstance): void {
  * The application without routes: request ids, correlation, strict validation, problem details, the no-store header
  * of the API and the route list for the contract tests. buildApp adds the routes.
  */
-export function createBaseApp(options: { logger: PinoLogger; bodyLimit: number; isUnavailable?: IsUnavailable }): FastifyInstance {
+export function createBaseApp(options: { logger: PinoLogger; bodyLimit: number; isUnavailable?: IsUnavailable; tracing?: AppTracing }): FastifyInstance {
   // Widened from pino's Logger: the instance type is not tied to one logger implementation.
   const loggerInstance: FastifyBaseLogger = options.logger;
   const app: FastifyInstance = Fastify({
+    ...options.tracing?.fastifyOptions,
     bodyLimit: options.bodyLimit,
     exposeHeadRoutes: false,
     frameworkErrors: frameworkErrorHandler,
@@ -102,6 +109,8 @@ export function createBaseApp(options: { logger: PinoLogger; bodyLimit: number; 
   allowEmptyJsonBody(app);
   recordRoutes(app);
   app.decorateRequest("caller", null);
+  // Before every other hook: what they do belongs to the trace too.
+  options.tracing?.attach(app);
   correlateRequests(app);
 
   // Every /v1/ answer carries Cache-Control: private, no-store (see noStoreForApi).

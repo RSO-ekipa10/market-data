@@ -4,7 +4,7 @@ import tseslint from "typescript-eslint";
 
 // Dependency rule (ADR-001): imports point inward. The domain knows no other layer and no framework or driver, use
 // cases know the domain and their ports, adapters never reach into the web layer.
-const FRAMEWORK_PACKAGES = ["fastify", "pg", "pg/*", "jose", "pino", "prom-client", "@nats-io/*"];
+const FRAMEWORK_PACKAGES = ["fastify", "pg", "pg/*", "jose", "pino", "prom-client", "@nats-io/*", "@opentelemetry/api"];
 
 /** Globs that match a layer folder from anywhere, plus the relative forms for imports of `../layer`. */
 const layerGlobs = (...layers) => layers.flatMap((layer) => [`**/${layer}/**`, `../${layer}`, `../../${layer}`]);
@@ -44,7 +44,7 @@ export default defineConfig(
       groups: [...layerGlobs("usecases", "adapters", "web"), ...entryPoints],
       groupMessage: "The domain imports nothing from outer layers.",
       // Sub-paths and scoped packages are only caught by a pattern, not by an exact name.
-      extraPatterns: [{ group: ["@nats-io/*", "pg/*"], message: "The domain is pure: no framework or driver." }],
+      extraPatterns: [{ group: ["@nats-io/*", "@opentelemetry/*", "pg/*"], message: "The domain is pure: no framework or driver." }],
     }),
   },
   {

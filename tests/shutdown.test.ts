@@ -6,7 +6,7 @@ import type { Logger } from "../src/usecases/ports/runtime.js";
 
 const quietLogger: Logger = { info() {}, warn() {}, error() {} };
 
-const CLOSE_STEPS = ["closeServer", "stopConsumers", "stopMaintenance", "stopRuntimeConfig", "closeEvents", "closeDatabase"] as const;
+const CLOSE_STEPS = ["closeServer", "stopConsumers", "stopMaintenance", "stopRuntimeConfig", "closeEvents", "closeDatabase", "stopTracing"] as const;
 
 /** Steps that append their name to `journal` when they run; `replace` swaps individual steps. */
 function journalledSteps(replace: Partial<ShutdownSteps> = {}) {

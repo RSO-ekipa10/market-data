@@ -66,6 +66,15 @@ describe("loadConfig", () => {
     expect(problemsOf({ ...PRODUCTION, RUNTIME_CONFIG_POLL_MS: "999" })).toEqual(["RUNTIME_CONFIG_POLL_MS must be an integer from 1000 to 3600000"]);
   });
 
+  it("reads where the traces go and which version sends them", () => {
+    expect(loadConfig(PRODUCTION)).toMatchObject({ tracesEndpoint: null, version: "unknown" });
+    // As the image sets it when it was built without a commit.
+    expect(loadConfig({ ...PRODUCTION, SERVICE_VERSION: "" }).version).toBe("unknown");
+    const env = { ...PRODUCTION, OTEL_EXPORTER_OTLP_ENDPOINT: "http://tempo:4318", SERVICE_VERSION: "c0ffee" };
+    expect(loadConfig(env)).toMatchObject({ tracesEndpoint: "http://tempo:4318", version: "c0ffee" });
+    expect(problemsOf({ ...PRODUCTION, OTEL_EXPORTER_OTLP_ENDPOINT: "tempo:4318" })).toEqual(["OTEL_EXPORTER_OTLP_ENDPOINT must be a URL that starts with http:// or https://"]);
+  });
+
   it("names the runtime keys that the environment sets", () => {
     expect(runtimeKeysInEnv({ ...PRODUCTION, LOG_LEVEL: "debug", HISTORY_ENABLED: " " })).toEqual(["LOG_LEVEL"]);
   });
