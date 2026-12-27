@@ -433,7 +433,12 @@ desired replicas = ceil(current replicas x current CPU / target CPU), at least 1
 
 The target is 120 % of the CPU request. The request is 25m, so that is 30m for each Pod on average: one Pod that uses
 45m is at 180 %, and ceil(1 x 180 / 120) = 2. Kubernetes ignores a difference of up to 10 %, so the second Pod comes above
-about 33m; it goes again once the two have stayed at 15m or less on average for 5 minutes.
+about 33m; it goes again once the two have stayed at 15m or less on average for 5 minutes. The scheduler prefers
+different machines for the two (`topologySpreadConstraints`); on a single machine both still start.
+
+**Tried on AKS, 2026-12-27.** 25 reads a second for three minutes took one Pod to 208 % of its request. The autoscaler asked for
+the second Pod 100 s after the start, because the CPU figures come late, and it was ready 3 s later. All 4,441 requests were answered
+with `200`, 95 % of them within 44 ms.
 
 - **Why this service.** It is the read side and keeps no state of its own in a Pod (ADR-058). The Pods compete on one
   durable consumer for each of the three streams (`tests/integration/nats.integration.test.ts`). Two Pods may purge the
@@ -491,6 +496,7 @@ stand-in host.
   publishers would have to export their past events (see "State older than the streams").
 - **GraphQL.** Queries only: no mutations or subscriptions (the read model changes by events), no persisted queries and
   no batching.
-- **Clients.** The web app does not call the API yet. Its tokens have to carry the organization and its groups.
-- **NetworkPolicy.** It takes effect only in a cluster with a network policy engine, and the labels in `networkPolicy`
-  have to match the gateway's Pods and the shared PostgreSQL, NATS and identity Pods: check them against the cluster.
+- **Clients.** The web app reads the prices, their history and the market overview here. Its tokens have to carry the
+  organization and its groups.
+- **NetworkPolicy.** The cluster enforces it, so the labels in `networkPolicy` have to match the gateway's Pods and the
+  shared PostgreSQL, NATS and identity Pods: check them when one of those is renamed.
