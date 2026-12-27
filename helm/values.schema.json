@@ -3,7 +3,7 @@
   "title": "Values of the market-data chart",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "replicaCount", "autoscaling", "service", "metrics", "existingSecret", "env", "runtime", "resources", "probes", "networkPolicy", "smokeTest"],
+  "required": ["image", "replicaCount", "autoscaling", "service", "metrics", "tracing", "existingSecret", "env", "runtime", "resources", "probes", "networkPolicy", "smokeTest"],
   "definitions": {
     "labels": {
       "type": "object",
@@ -127,6 +127,15 @@
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     },
+    "tracing": {
+      "type": "object",
+      "description": "The base address the traces are sent to with OTLP over HTTP, without /v1/traces, a query or credentials (it ends up in the ConfigMap); empty sends none.",
+      "additionalProperties": false,
+      "required": ["endpoint"],
+      "properties": {
+        "endpoint": { "type": "string", "pattern": "^(https?://[^\\s@?#]+)?$" }
+      }
+    },
     "existingSecret": {
       "type": "string",
       "minLength": 1
@@ -141,11 +150,11 @@
     },
     "env": {
       "type": "object",
-      "description": "Non-secret startup settings, all values strings. PORT, METRICS_PORT and RUNTIME_CONFIG_FILE are rendered by the chart, the runtime keys come from runtime, DATABASE_URL belongs in the Secret, and the chart itself says where that is mounted (SECRETS_DIR). APP_ENV=local is for a developer machine and must not be used in a cluster.",
+      "description": "Non-secret startup settings, all values strings. PORT, METRICS_PORT, OTEL_EXPORTER_OTLP_ENDPOINT and RUNTIME_CONFIG_FILE are rendered by the chart, the image itself says which version it is (SERVICE_VERSION), the runtime keys come from runtime, DATABASE_URL belongs in the Secret, and the chart itself says where that is mounted (SECRETS_DIR). APP_ENV=local is for a developer machine and must not be used in a cluster.",
       "propertyNames": {
         "pattern": "^[A-Z][A-Z0-9_]*$",
         "not": {
-          "enum": ["PORT", "METRICS_PORT", "DATABASE_URL", "SECRETS_DIR", "RUNTIME_CONFIG_FILE", "LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"]
+          "enum": ["PORT", "METRICS_PORT", "DATABASE_URL", "SECRETS_DIR", "OTEL_EXPORTER_OTLP_ENDPOINT", "SERVICE_VERSION", "RUNTIME_CONFIG_FILE", "LOG_LEVEL", "HISTORY_MAX_POINTS", "HISTORY_ENABLED"]
         }
       },
       "required": ["NATS_URL", "AUTH_JWKS_URL", "AUTH_ISSUER", "AUTH_AUDIENCE"],
@@ -271,11 +280,20 @@
         "egress": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["postgres", "nats", "keycloak", "dnsNamespaceLabels"],
+          "required": ["postgres", "nats", "keycloak", "tempo", "dnsNamespaceLabels"],
           "properties": {
             "postgres": { "$ref": "#/definitions/destination" },
             "nats": { "$ref": "#/definitions/destination" },
             "keycloak": { "$ref": "#/definitions/destination" },
+            "tempo": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["namespaceLabels", "port"],
+              "properties": {
+                "namespaceLabels": { "$ref": "#/definitions/labels" },
+                "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+              }
+            },
             "dnsNamespaceLabels": { "$ref": "#/definitions/labels" }
           }
         }

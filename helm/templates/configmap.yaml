@@ -10,6 +10,9 @@ metadata:
 data:
   PORT: {{ quote .Values.service.port }}
   METRICS_PORT: {{ quote .Values.metrics.port }}
+  {{- with .Values.tracing.endpoint }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ quote . }}
+  {{- end }}
   RUNTIME_CONFIG_FILE: {{ include "market-data.runtimeDir" . }}/runtime.env
   {{- range $name, $setting := .Values.env }}
   {{ $name }}: {{ quote $setting }}

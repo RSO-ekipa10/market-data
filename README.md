@@ -328,6 +328,10 @@ the tenant's schema (`database.ts`).
 - **What is left out.** No span has a statement or its values, a URL with its ids and filters, a header, a token, a user id or anything of an
   event's data, share links included. A failed span has the
   code or the class of the error (`error.type`), never its message.
+- **In the chart** the address is the value `tracing.endpoint`, empty by default and rendered as
+  `OTEL_EXPORTER_OTLP_ENDPOINT` when it is not. The NetworkPolicy then also opens the way out to the namespace
+  `networkPolicy.egress.tempo.namespaceLabels` (`monitoring`) on the port `networkPolicy.egress.tempo.port` (4318);
+  rendering fails when that is not the port of the address, since the traces would vanish without a word.
 - **No span** for the probes, for `/metrics`, for the wait for the next event, for the
   migrations of the start and the looks through all schemas after it, and for the [commands](#commands). A schema brought
   up to date at a tenant's first use is in the trace of that request or event.
@@ -395,7 +399,8 @@ The integration tests also run two consumers on one durable and check that each 
 
 The chart is checked the way the pipeline checks it: `helm lint helm -f helm/values-dev.yaml` (and the prod values), and
 `helm template market-data helm -f helm/values-prod.yaml` through `kubeconform -strict`.
-The prod values render the NetworkPolicy too.
+The prod values render the NetworkPolicy too. `tests/chart.test.ts` also renders it with and without the address of the
+traces where `helm` is installed.
 
 ## Layout
 
@@ -461,7 +466,7 @@ The chart (`helm`) creates a Deployment, in prod its HorizontalPodAutoscaler, a 
 the runtime file, and a `helm test` smoke test that asks the readiness endpoint through the Service. With `networkPolicy.enabled`, as in production, it also creates a
 NetworkPolicy: the port then admits only the API gateway and that smoke test, and the metrics port admits only the
 namespace `networkPolicy.metrics.namespace` (`monitoring`), and the Pods reach only PostgreSQL, NATS,
-the identity provider and DNS. The release carries `image.digest`, so a
+the identity provider, DNS and, when `tracing.endpoint` is set, the store of the traces. The release carries `image.digest`, so a
 Pod runs exactly the image that was built. The schema of the chart bounds `SHUTDOWN_DELAY_MS`, so a bad value fails
 `helm lint` and not the rollout.
 
