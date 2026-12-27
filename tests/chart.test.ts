@@ -179,6 +179,12 @@ describe("chart autoscaling", () => {
     expect(deployment).toMatch(/type: RollingUpdate\n\s+rollingUpdate:\n(\s*#[^\n]*\n)* +maxSurge: 0\n +maxUnavailable: 1/);
   });
 
+  it("puts the second Pod on another machine when there is one", () => {
+    expect(fileText("helm/templates/deployment.yaml").replace(/\r/g, "")).toMatch(
+      /^ {6}topologySpreadConstraints:\n {8}- maxSkew: 1\n {10}topologyKey: kubernetes\.io\/hostname\n {10}whenUnsatisfiable: ScheduleAnyway\n {10}labelSelector:\n {12}matchLabels: \{\{- \$selector \| nindent 14 \}\}\n/m,
+    );
+  });
+
   it("is on in prod and off elsewhere, and cannot go past the two Pods the database has connections for", () => {
     expect(fileText("helm/values.yaml")).toMatch(/^autoscaling:\r?\n {2}enabled: false$/m);
     expect(fileText("helm/values-prod.yaml")).toMatch(/^autoscaling:\r?\n {2}enabled: true$/m);

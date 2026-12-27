@@ -36,6 +36,13 @@ spec:
         fsGroup: 1000
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
+      # Two machines when there are two, so that the loss of one leaves a Pod. A wish, not a condition: on one machine both start.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- $selector | nindent 14 }}
   {{- if not .Values.autoscaling.enabled }}
   # Left out while the autoscaler is on, so that a deploy does not reset its count.
   replicas: {{ .Values.replicaCount }}
