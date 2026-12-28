@@ -1,8 +1,9 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { errors, jwtVerify } from "jose";
+import { jwtVerify } from "jose";
 import type { JWTPayload, JWTVerifyGetKey } from "jose";
 import { isUuid } from "../domain/envelope.js";
 import { HttpError } from "./problems.js";
+import { failedToGetKeys } from "./signing-keys.js";
 
 // Who is asking (token contract v2). A user belongs to one organization, whose alias is the tenant id, and the group
 // there ("/trader" or "/tenant-admin") is the role in it. "platform-admin" is a realm role that runs the platform and
@@ -11,7 +12,7 @@ import { HttpError } from "./problems.js";
 export interface AuthOptions {
   issuer: string;
   audience: string;
-  /** Finds the key that signed a token: the provider's JWKS in production, a local key in tests. */
+  /** Finds the key that signed a token: signingKeys() in production, a local key in tests. */
   getKey: JWTVerifyGetKey;
   /** Dot path to the realm roles, e.g. "realm_access.roles". */
   rolesClaim: string;
@@ -80,15 +81,6 @@ function callerOf(userId: string, payload: JWTPayload, { rolesClaim, tenantClaim
   };
 }
 
-/**
- * Whether the key set itself could not be fetched or read, as opposed to a token that fits none of its keys. jose
- * reports a bad HTTP answer as its bare base error, and a dropped connection is not a jose error at all.
- */
-function isKeyFetchFailure(error: unknown): boolean {
-  if (error instanceof errors.JWKSTimeout || error instanceof errors.JWKSInvalid) return true;
-  return !(error instanceof errors.JOSEError) || error.code === errors.JOSEError.code;
-}
-
 class KeysUnavailable extends Error {}
 
 function bearerToken(header: string | undefined): string {
@@ -103,7 +95,7 @@ export function authenticate(options: AuthOptions): RequestHook {
     try {
       return await options.getKey(header, token);
     } catch (error) {
-      if (isKeyFetchFailure(error)) throw new KeysUnavailable("The signing keys cannot be fetched", { cause: error });
+      if (failedToGetKeys(error)) throw new KeysUnavailable("The signing keys cannot be fetched", { cause: error });
       throw error;
     }
   };

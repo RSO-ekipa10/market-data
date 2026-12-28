@@ -33,6 +33,10 @@ A request needs a token of the identity provider. Traders and tenant admins read
 while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet answers
 `503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is busy.
 
+The identity provider's signing keys are fetched again every ten minutes and kept for up to an hour while that fails, so
+a restart of the provider rejects nobody it has signed a token for. After that hour, and for a token signed with a key
+the service has not seen, the answer is `503 identity_provider_unavailable`.
+
 ### GraphQL
 
 `POST /v1/market-data/graphql` answers the queries `markets`, `market` and `history`
