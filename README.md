@@ -192,6 +192,46 @@ kubectl exec deploy/market-data -- node dist/replay.js --status
 kubectl exec deploy/market-data -- node --max-old-space-size=96 dist/parked.js
 ```
 
+## After a restore
+
+The position in the streams is kept by the broker, not by this database. So a database that was lost, or was put back
+from a backup, gets only what comes next: the events between the backup and now do not come again by themselves. What to
+do depends on what else went back:
+
+- **Only `market_data` went back**, whole or for one tenant (`tenant.sh restore <tenant id> market_data`): once it is
+  restored, delete the durable consumers as below. The service makes them again within a minute, also while it runs, and
+  reads the streams from their oldest message, for all tenants; what it still has changes nothing.
+- **`trading` or `markets` went back too**, or the whole server: leave the consumers alone. The streams still hold the
+  trades and markets that the restore has undone, and reading them again would bring those back here.
+
+When trading goes back, take `market_data` back with it, from the same dump: trading gives out the numbers of its trades
+since then a second time.
+
+This deletes the consumers, for the first case only:
+
+```bash
+kubectl exec -i -n prod deploy/market-data -- node --input-type=module - <<'EOF'
+import { jetstreamManager } from "@nats-io/jetstream";
+import { connect } from "@nats-io/transport-node";
+const connection = await connect({ servers: process.env.NATS_URL });
+const manager = await jetstreamManager(connection);
+for (const stream of ["TENANTS", "MARKETS", "TRADING"]) console.log(stream, await manager.consumers.delete(stream, "market-data"));
+await connection.close();
+EOF
+```
+
+Backups, the scripts that restore one and the same rule for every service are described in the repository
+[`database`](https://github.com/RSO-ekipa10/database).
+
+- **A tenant whose schema was gone**: its events were parked meanwhile. When only `market_data` was restored,
+  `npm run parked -- --retry` takes them in and clears the list. When trading or markets went back too, do not retry
+  those from before the restore: they are undone as well.
+- **An empty database**: a tenant answers `503 tenant_not_ready` until its first event, and then lists only what came
+  since. At start the service says so in one line of level error with `needsPerson: true`, when it holds no tenant and no
+  processed event but messages were acknowledged earlier. It cannot tell an older database from a current one.
+
+What is older than the streams (30 days) comes only from the backup, or from a file (below).
+
 ## State older than the streams
 
 The consumers read a stream from the oldest message it still holds, and `markets` and `trading` keep 30 days unless set

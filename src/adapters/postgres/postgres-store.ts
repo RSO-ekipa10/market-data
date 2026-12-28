@@ -66,6 +66,9 @@ function inboxOver(db: Db): Inbox {
       );
       return affected(written) === 1;
     },
+    async isEmpty() {
+      return affected(await db.query("SELECT 1 FROM shared.inbox LIMIT 1")) === 0;
+    },
     async forgetBefore(time) {
       let total = 0;
       for (;;) {

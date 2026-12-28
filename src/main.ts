@@ -24,6 +24,7 @@ import type { Store } from "./usecases/ports/store.js";
 import { GetHistory } from "./usecases/get-history.js";
 import { GetMarket } from "./usecases/get-market.js";
 import { ListMarkets } from "./usecases/list-markets.js";
+import { MissedEvents } from "./usecases/missed-events.js";
 import { ProvisionTenant } from "./usecases/provision-tenant.js";
 import { RecordEvent } from "./usecases/record-event.js";
 import { buildApp } from "./web/app.js";
@@ -66,8 +67,10 @@ function buildConsumers(url: string | null, store: Store, meter: ProjectionMeter
   const deps = { store, clock: systemClock, logger };
   const tenants = new ProvisionTenant(deps);
   const events = new RecordEvent({ ...deps, meter });
+  const missed = new MissedEvents({ data: store.direct, logger });
+  const onResume = (stream: string): Promise<void> => missed.check(stream);
   const consumer = (spec: typeof TENANTS_CONSUMER, handle: JetStreamConsumerOptions["handle"]): JetStreamConsumer =>
-    new JetStreamConsumer({ url, spec, handle, parking: store.direct.parking, clock: systemClock, logger });
+    new JetStreamConsumer({ url, spec, handle, parking: store.direct.parking, onResume, clock: systemClock, logger });
 
   return [
     consumer(TENANTS_CONSUMER, (data, handling) => handleTenantMessage(data, { consumer: TENANTS_CONSUMER.name, tenants, logger, handling })),

@@ -91,6 +91,7 @@ function serviceData({ inTransaction, run }: Access): ServiceData {
         world.inbox.set(key, structuredClone(entry));
         return true;
       }),
+    isEmpty: () => run((world) => world.inbox.size === 0),
     forgetBefore: (time) =>
       run((world) => {
         const old = [...world.inbox].filter(([, entry]) => entry.processedAt < time);

@@ -12,6 +12,7 @@ export interface Inbox {
   markProcessed(entry: InboxEntry): Promise<boolean>;
   /** Whether it has, for a caller that must not do anything for an event it has seen. */
   wasProcessed(consumer: string, eventId: string): Promise<boolean>;
+  isEmpty(): Promise<boolean>;
   /** Removes the entries processed before a time; returns how many. */
   forgetBefore(time: Date): Promise<number>;
 }

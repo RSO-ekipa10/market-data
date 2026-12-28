@@ -161,6 +161,30 @@ describe("JetStreamConsumer", () => {
     expect(handled).toContain("next");
   });
 
+  it("tells of messages that were acknowledged before it started, not of ones that only passed", async () => {
+    await createStream(TRADING_CONSUMER);
+    await publish(SUBJECT, "too old");
+    // A new consumer then starts behind the first sequence number without having read anything.
+    await manager.streams.purge("TRADING");
+    const resumed: string[] = [];
+    const next = async (): Promise<JetStreamConsumer> => {
+      const before = core.logger.messages("info").length;
+      const consumer = start(TRADING_CONSUMER, { onResume: (stream) => Promise.resolve(void resumed.push(stream)) });
+      await waitUntil(() => core.logger.messages("info").length > before);
+      return consumer;
+    };
+    await (await next()).stop();
+    const second = await next();
+    expect(resumed).toEqual([]);
+
+    await publish(SUBJECT, "read");
+    await waitUntil(() => handled.length === 1);
+    await waitUntil(settled(TRADING_CONSUMER));
+    await second.stop();
+    await next();
+    expect(resumed).toEqual(["TRADING"]);
+  });
+
   it("waits for a stream that does not exist yet", async () => {
     start(MARKETS_CONSUMER);
     await waitUntil(() => core.logger.messages("warn").includes("The MARKETS stream does not exist yet; trying again"));

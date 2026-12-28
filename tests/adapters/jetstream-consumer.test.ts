@@ -14,12 +14,13 @@ vi.setConfig({ testTimeout: 40_000 });
 
 const REFUSED = { code: 400, err_code: 10_148, description: "consumer already exists" };
 
-describe("the consumer the broker refuses", () => {
+describe("the consumer", () => {
   let own: Awaited<ReturnType<typeof ownPorts>>;
   let broker: FakeNats;
   let logger: RecordingLogger;
   let consumer: JetStreamConsumer;
   let handled: number;
+  let resumed: string[];
 
   beforeAll(async () => {
     own = await ownPorts();
@@ -30,6 +31,7 @@ describe("the consumer the broker refuses", () => {
     broker.addStream("MARKETS");
     logger = new RecordingLogger();
     handled = 0;
+    resumed = [];
   });
   afterEach(async () => {
     await consumer.stop();
@@ -42,6 +44,7 @@ describe("the consumer the broker refuses", () => {
       spec: MARKETS_CONSUMER,
       handle: () => Promise.resolve({ kind: "ack" as const }).finally(() => handled++),
       parking: { park: () => Promise.resolve(), list: () => Promise.resolve([]), remove: () => Promise.resolve() },
+      onResume: (stream) => Promise.resolve(void resumed.push(stream)),
       clock: { now: () => new Date() },
       logger,
       reconnectDelayMs: 5,
@@ -72,7 +75,28 @@ describe("the consumer the broker refuses", () => {
     expect(consumer.untried()).toBe(false);
   });
 
-  it("says so until the broker takes it", async () => {
+  it("tells of a position the broker kept, once, and not of its own", async () => {
+    consume(await broker.up());
+    publish();
+    await eventually(() => expect(broker.verdicts).toHaveLength(1));
+    // Refused as a client, it gives up its connection and sets the consumer up anew.
+    await broker.down();
+    broker.refusing = true;
+    await broker.up();
+    await moreWarnings();
+    broker.refusing = false;
+    publish();
+    await eventually(() => expect(broker.verdicts).toHaveLength(2));
+    expect(resumed).toEqual([]);
+    await consumer.stop();
+
+    consume(broker.url);
+    publish();
+    await eventually(() => expect(handled).toBe(3));
+    expect(resumed).toEqual(["MARKETS"]);
+  });
+
+  it("is refused until the broker takes it", async () => {
     broker.creationError = REFUSED;
     consume(await broker.up());
     await eventually(() => expect(consumer.refused()).toBe(true));
@@ -83,7 +107,7 @@ describe("the consumer the broker refuses", () => {
     expect(consumer.refused()).toBe(false);
   });
 
-  it("does not call it a refusal when the broker is away or busy, or the stream is missing", async () => {
+  it("is not refused when the broker is away or busy, or the stream is missing", async () => {
     broker = new FakeNats(own.ports[0] as number);
     consume(broker.url);
     await moreWarnings();
@@ -101,7 +125,7 @@ describe("the consumer the broker refuses", () => {
     expect(consumer.refused()).toBe(false);
   });
 
-  it("does not call it a refusal once it has read", async () => {
+  it("is not refused any more once it has read", async () => {
     consume(await broker.up());
     publish();
     await eventually(() => expect(handled).toBe(1));

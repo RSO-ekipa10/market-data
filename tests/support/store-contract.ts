@@ -282,11 +282,15 @@ export function describeStore(create: () => Store): void {
       expect(await inbox.wasProcessed(entry.consumer, entry.eventId)).toBe(false);
       expect([await inbox.markProcessed(entry), await inbox.markProcessed(entry)]).toEqual([true, false]);
       expect(await inbox.wasProcessed(entry.consumer, entry.eventId)).toBe(true);
+      expect(await inbox.isEmpty()).toBe(false);
       expect(await inbox.wasProcessed(`${entry.consumer}-2`, entry.eventId)).toBe(false);
       expect(await inbox.markProcessed({ ...entry, consumer: `${entry.consumer}-2` })).toBe(true);
       expect(await inbox.forgetBefore(minute(0))).toBe(0);
       expect(await inbox.forgetBefore(minute(1))).toBeGreaterThanOrEqual(2);
       expect(await inbox.markProcessed(entry)).toBe(true);
+      // The other tests keep nothing here that they read again.
+      await inbox.forgetBefore(minute(1_000_000));
+      expect(await inbox.isEmpty()).toBe(true);
     });
 
     it("parks a message with its bytes and never overwrites another one", async () => {
