@@ -1,6 +1,6 @@
 import { readMarketMessage } from "../../domain/consumed.js";
 import { readTenantCreated } from "../../domain/tenant.js";
-import { TenantNotReady } from "../../usecases/errors.js";
+import { TenantNotReady, TenantSchemaMissing } from "../../usecases/errors.js";
 import type { ParkingLot } from "../../usecases/ports/delivery.js";
 import type { Clock, Logger } from "../../usecases/ports/runtime.js";
 import type { ProvisionTenant } from "../../usecases/provision-tenant.js";
@@ -48,6 +48,12 @@ const retry = (error: unknown): Verdict => ({
 });
 
 /**
+ * The event of a tenant whose schema is gone. Only a restore helps it, so it is parked at its first failure: ten such
+ * events that keep coming again would hold back everybody else's.
+ */
+const UNTIL_RESTORED: Verdict = { kind: "park", reason: "The tenant's schema is gone; retry this once it is restored" };
+
+/**
  * A message of the TENANTS stream. One that cannot be used is acknowledged: it would be the same on every delivery,
  * and a tenant whose event is lost is still created by its first market event.
  */
@@ -73,6 +79,7 @@ export async function handleTenantMessage(
     return ACK;
   } catch (error) {
     handling.failed(error);
+    if (error instanceof TenantSchemaMissing) return UNTIL_RESTORED;
     const { tenantId, eventId, correlationId } = event;
     logger.error({ tenantId, eventId, correlationId, err: error }, "A tenant could not be provisioned; the event will come again");
     return retry(error);
@@ -99,6 +106,7 @@ export async function handleMarketMessage(
     return ACK;
   } catch (error) {
     handling.failed(error);
+    if (error instanceof TenantSchemaMissing) return UNTIL_RESTORED;
     const { tenantId, eventId, eventType, correlationId } = event;
     logger.error({ tenantId, eventId, eventType, correlationId, err: error }, "A market event could not be recorded; it will come again");
     return retry(error);

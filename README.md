@@ -32,7 +32,7 @@ The figures trail a trade by the time its event takes to arrive.
 A request needs a token of the identity provider. Traders and tenant admins read everything of their own tenant, also
 while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet, or
 has been removed, answers `503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is
-busy.
+busy, or is gone.
 
 The identity provider's signing keys are fetched again every ten minutes and kept for up to an hour while that fails, so
 a restart of the provider rejects nobody it has signed a token for. After that hour, and for a token signed with a key
@@ -103,7 +103,8 @@ Three durable JetStream consumers named `market-data` read the streams from the 
 | `TRADING` | `chance.trading.TradeExecuted.*` | Logged and projected |
 
 A message is acknowledged after the database commit. One that fails is delivered again after 5 seconds, and on its
-twentieth failed delivery it is parked; one that no delivery could store is parked at once. A failure because the
+twentieth failed delivery it is parked; one that no delivery could store is parked at once, and so is the event of a
+tenant whose schema is gone. A failure because the
 database was busy or away never parks, however often the event was delivered, but it counts as a delivery: after a long
 outage the first failure of another kind parks the event. A parked message goes to
 `shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
@@ -135,7 +136,9 @@ The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
 for longer. What fails for one tenant holds up no other: they are migrated before the run counts as failed. The start
 still counts it as failed, so a fault that lasts (a file that was changed, a script that a schema refuses) ends the
-process after the last of its 20 attempts, and Kubernetes starts it again. During an update the version before may give a new tenant its
+process after the last of its 20 attempts, and Kubernetes starts it again. A registered tenant whose schema is gone
+(dropped by hand, or half a restore) gets no new one: it would look like a tenant without any markets. One line of level
+error with `needsPerson: true` names the schema, and the others are served. During an update the version before may give a new tenant its
 schema without the newest files, so all schemas are looked through again 30 s, 2 min and 10 min after the start
 ([`schema-recheck.ts`](src/adapters/postgres/schema-recheck.ts)).
 

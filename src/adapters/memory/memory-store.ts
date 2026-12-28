@@ -79,7 +79,6 @@ function serviceData({ inTransaction, run }: Access): ServiceData {
         tenantSchemaName(tenantId);
         register(world, tenantId);
       }),
-    isRegistered: (tenantId) => run((world) => world.tenants.has(tenantId.toLowerCase())),
     listIds: () => run((world) => [...world.tenants.keys()].sort()),
   };
 
@@ -323,7 +322,7 @@ export class MemoryStore implements Store {
   async findTenant(tenantId: string): Promise<TenantStore | null> {
     if (!isUuid(tenantId)) return null;
     const id = tenantId.toLowerCase();
-    if (!(await this.direct.tenants.isRegistered(id))) {
+    if (!(await this.access.run((world) => world.tenants.has(id)))) {
       if (this.options.autoProvision !== true) return null;
       this.options.logger?.info({ tenantId: id }, "Tenant provisioned on first use");
       return this.ensureTenant(id);

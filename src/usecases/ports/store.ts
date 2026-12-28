@@ -9,7 +9,6 @@ import type { VersionRegistry } from "./versions.js";
 export interface TenantDirectory {
   /** Creates the tenant's schema if missing and registers the tenant. Inside a transaction only. */
   provision(tenantId: string, now: Date): Promise<void>;
-  isRegistered(tenantId: string): Promise<boolean>;
   /** Sorted. */
   listIds(): Promise<string[]>;
 }
@@ -41,7 +40,7 @@ export interface TenantStore {
 export interface Store {
   readonly direct: ServiceData;
   transaction<T>(work: (data: ServiceData) => Promise<T>): Promise<T>;
-  /** Null for a tenant that is not registered. */
+  /** Null for a tenant that is not registered. Throws TenantSchemaMissing for one whose stored data is gone. */
   findTenant(tenantId: string): Promise<TenantStore | null>;
   /**
    * The same, registering the tenant first when needed. For ids named by the publishers' events only, never by a

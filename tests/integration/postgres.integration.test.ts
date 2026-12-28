@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS_DIRS, MIGRATION_LOCK_KEY, runMigrations } from "../../src/adapters/postgres/migrate.js";
 import type { MigrationFolders } from "../../src/adapters/postgres/migrate.js";
 import { PostgresStore, createPool } from "../../src/adapters/postgres/postgres-store.js";
@@ -14,9 +14,12 @@ import { inSpan } from "../../src/adapters/tracing/span.js";
 import { startTracing } from "../../src/adapters/tracing/tracing.js";
 import { tenantSchemaName } from "../../src/domain/tenant.js";
 import { applyToVersion } from "../../src/usecases/apply-event.js";
-import { TenantNotReady } from "../../src/usecases/errors.js";
+import { handleMarketMessage, handleTenantMessage } from "../../src/adapters/nats/message-handlers.js";
+import { TenantNotReady, TenantSchemaMissing } from "../../src/usecases/errors.js";
+import { ProvisionTenant } from "../../src/usecases/provision-tenant.js";
 import { RecordEvent } from "../../src/usecases/record-event.js";
-import { ACME, RAIN, marketOpened, minute, projected } from "../support/fakes.js";
+import { RecordingLogger } from "../support/core.js";
+import { ACME, RAIN, marketOpened, minute, projected, tenantCreated, tradeExecuted } from "../support/fakes.js";
 import { describeStore } from "../support/store-contract.js";
 import { startTraceStore } from "../support/traces.js";
 
@@ -136,6 +139,57 @@ describe("the PostgreSQL store", () => {
       await holder.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
       holder.release();
     }
+  });
+});
+
+describe("a tenant whose schema is gone", () => {
+  const schema = tenantSchemaName(ACME);
+  let database: pg.Pool;
+  let log: RecordingLogger;
+  let own: PostgresStore;
+  let events: RecordEvent;
+
+  beforeEach(async () => {
+    database = await emptyDatabase();
+    log = new RecordingLogger();
+    await runMigrations(database, log);
+    own = new PostgresStore(database, log);
+    events = new RecordEvent({ store: own, clock: { now: () => minute(0) }, logger: log });
+  });
+  afterEach(() => database.end());
+
+  const receive = (body: Record<string, unknown>) => events.record({ consumer: "test", event: projected(body), body });
+  const bytes = (body: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(body));
+  const askedFor = () => log.lines.filter(({ fields }) => fields["needsPerson"] === true);
+  const there = async () => (await database.query("SELECT to_regnamespace($1) IS NOT NULL AS there", [schema])).rows;
+
+  async function inContainer(command: string): Promise<void> {
+    const { exitCode, output } = await container.exec(["sh", "-c", command]);
+    if (exitCode !== 0) throw new Error(output);
+  }
+  const login = (): string => `-U ${container.getUsername()} -d empty_${databases}`;
+  const dump = () => inContainer(`pg_dump ${login()} -n ${schema} > /tmp/tenant.sql`);
+  const restore = () => inContainer(`psql -q -v ON_ERROR_STOP=1 ${login()} < /tmp/tenant.sql`);
+
+  it("gets no empty schema from a start, a request or an event, and is served again once it is restored", async () => {
+    await receive(marketOpened());
+    await dump();
+    await database.query(`DROP SCHEMA ${schema} CASCADE`);
+
+    await expect(own.findTenant(ACME)).rejects.toMatchObject({ kind: "unavailable", code: "tenant_not_ready" });
+    await expect(own.ensureTenant(ACME, minute(0))).rejects.toBeInstanceOf(TenantSchemaMissing);
+    const trade = bytes(tradeExecuted(1, 450_000));
+    expect(await handleMarketMessage(trade, { consumer: "test", events, logger: log })).toMatchObject({ kind: "park" });
+    const tenants = new ProvisionTenant({ store: own, clock: { now: () => minute(0) }, logger: log });
+    expect(await handleTenantMessage(bytes(tenantCreated()), { consumer: "tenants", tenants, logger: log })).toMatchObject({ kind: "park" });
+    expect(askedFor()).toMatchObject([{ level: "error", fields: { schema } }]);
+    expect(await runMigrations(database, new RecordingLogger())).toEqual({ shared: [], tenants: {} });
+    expect(await there()).toEqual([{ there: false }]);
+
+    await restore();
+
+    expect(await handleMarketMessage(trade, { consumer: "test", events, logger: log })).toEqual({ kind: "ack" });
+    expect(await (await own.findTenant(ACME))!.direct.queries.findMarket(RAIN)).toMatchObject({ status: "open", tradeCount: 1 });
   });
 });
 
