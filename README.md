@@ -107,8 +107,9 @@ twentieth failed delivery it is parked; one that no delivery could store is park
 database was busy or away never parks, however often the event was delivered, but it counts as a delivery: after a long
 outage the first failure of another kind parks the event. A parked message goes to
 `shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
-does not exist yet is waited for. The inbox of processed event ids is purged after 31 days, a day more than the
-publishers keep their messages.
+does not exist yet is waited for. A consumer or stream that vanishes ends the reading, and the consumer is made again; it
+reads the stream from its oldest message once more, and the inbox turns away what was handled before. The inbox of processed
+event ids is purged after 31 days, a day more than the publishers keep their messages.
 
 A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
 resolve and delete the old rows of `shared.parked_events` then (`npm run parked` lists them): a new message with the
