@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 const main = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8").replace(/\s+/g, " ");
 
 describe("the metrics in src/main.ts", () => {
-  it("know the verified tenant and the database pool, and reach the application", () => {
-    expect(main).toContain("createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined })");
+  it("know the verified tenant, the running version and the database pool, and reach the application", () => {
+    expect(main).toContain("createMetrics({ tenantOf: tenantOfRequest, version: config.version, pool: pool ?? undefined })");
     expect(main).toMatch(/buildApp\(\{ logger, metrics,/);
   });
 

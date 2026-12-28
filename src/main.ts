@@ -138,7 +138,7 @@ async function start(): Promise<void> {
   // Set by the first shutdown step; readiness reports it.
   let draining = false;
 
-  const metrics = createMetrics({ tenantOf: tenantOfRequest, pool: pool ?? undefined });
+  const metrics = createMetrics({ tenantOf: tenantOfRequest, version: config.version, pool: pool ?? undefined });
   const marketData = createMarketDataMetrics(metrics.registry, ERROR_CODES);
 
   // Without a broker nothing is consumed, so a local run takes its events over HTTP.

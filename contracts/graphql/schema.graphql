@@ -119,7 +119,10 @@ type Query {
   """
   markets(status: MarketStatus, ids: [ID!], first: Int, after: String): MarketPage
 
-  "One market. With `afterSequence`, the error `updating` until the read model has the trade of that sequence."
+  """
+  One market. With `afterSequence`, the error `updating` until the read model has the trade of that sequence; it may
+  never arrive, so give up after a few seconds and read without.
+  """
   market(id: ID!, afterSequence: Long): Market
 
   """

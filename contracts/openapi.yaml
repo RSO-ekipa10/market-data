@@ -279,7 +279,8 @@ components:
       in: query
       description: |
         The `tradeSequence` trading answered the caller's order with. Until that trade is included the answer is
-        `409 updating`; ask again shortly.
+        `409 updating`: ask again shortly, give up after a few seconds and read without `afterSequence`. The service
+        cannot tell a trade on its way from one that never arrives.
       schema: {type: integer, minimum: 1, maximum: 9007199254740991}
 
   responses:
@@ -342,7 +343,7 @@ components:
     Updating:
       description: |
         The trade named by `afterSequence` is not included yet (`updating`); `lastTradeSequence` is the newest one that
-        is.
+        is. When it is higher than yours, the price is newer than your trade already: read without `afterSequence`.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

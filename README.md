@@ -98,7 +98,7 @@ Three durable JetStream consumers named `market-data` read the streams from the 
 
 | Stream | Subjects | What happens |
 |---|---|---|
-| `TENANTS` | `chance.tenants.TenantCreated.*` | The tenant gets its schema. A message that cannot be used is logged and skipped |
+| `TENANTS` | `chance.tenants.TenantCreated.*` | The tenant gets its schema. A message that cannot be used is reported and skipped |
 | `MARKETS` | `chance.markets.>` | Every event is logged, share links included; opening, closing and resolution are also projected |
 | `TRADING` | `chance.trading.TradeExecuted.*` | Logged and projected |
 
@@ -111,6 +111,11 @@ outage the first failure of another kind parks the event. A parked message goes 
 does not exist yet is waited for. A consumer or stream that vanishes ends the reading, and the consumer is made again; it
 reads the stream from its oldest message once more, and what was handled before changes nothing; parked messages are tried again. The inbox of processed
 event ids is purged after 31 days, a day more than the publishers keep their messages.
+
+Some faults only a person can end. Each is one line of level error with `needsPerson: true`, on which an alert can
+listen: a parked message, an event that was kept although this version cannot read it, a `TenantCreated` that cannot be
+used, a consumer that the broker refuses (once until it reads again), and what ["After a restore"](#after-a-restore) and
+["The read model"](#the-read-model) name.
 
 A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
 resolve and delete the old rows of `shared.parked_events` then (`npm run parked` lists them): a new message with the
@@ -269,7 +274,6 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
 | `DATABASE_POOL_MAX` | `5` (the chart sets `4`) | Most connections to the database, 1 to 50 |
 | `NATS_URL` | required (local: none) | The NATS server with JetStream, `nats://` or `tls://`. Only `APP_ENV=local` may leave it out, and nothing is then consumed |
-
 | `AUTH_JWKS_URL` | required (local: Keycloak on port 8081) | Where the identity provider publishes the keys that sign its tokens |
 | `AUTH_ISSUER` | required (local: `http://localhost:8081/realms/chance`) | The `iss` a token must have |
 | `AUTH_AUDIENCE` | required (local: `chance`) | The `aud` a token must have |
@@ -281,7 +285,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `GRAPHQL_MAX_DEPTH` | `5` | The deepest query it runs, 1 to 10 |
 | `GRAPHQL_MAX_COMPLEXITY` | `5000` | The costliest query it runs, 10 to 100000. It also bounds the rows one query holds in memory, so raise it only together with the memory limit |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Where the traces go, e.g. `http://tempo:4318`: the base address of a receiver of OTLP over HTTP. Without it none are sent (see "Traces") |
-| `SERVICE_VERSION` | `unknown` | The running version, named in the traces. The image sets it itself, from its build argument `VERSION` (the commit) |
+| `SERVICE_VERSION` | `unknown` | The running version, named in the traces and in the metric `service_info`. The image sets it itself, from its build argument `VERSION` (the commit) |
 | `RUNTIME_CONFIG_FILE` | none | The file with the runtime keys; the chart sets it |
 | `RUNTIME_CONFIG_POLL_MS` | `10000` | How often it is read again, 1000 to 3600000 |
 
@@ -323,6 +327,7 @@ platform (prom-client 15).
 | `market_data_projection_events_total` | counter | `result`: `applied`, `unchanged`, `not_projected` or `duplicate` |
 | `market_data_projection_trade_sequence_gap` | histogram | none |
 | `graphql_errors_total` | counter | `code` |
+| `service_info` | gauge, always 1 | `version`: the commit that runs, or `unknown` |
 | `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` |
 | `db_pool_waiting_clients` | gauge | none |
 | `process_*`, `nodejs_*` | prom-client's default process metrics | |
@@ -332,6 +337,8 @@ platform (prom-client 15).
   parameter over 512 characters) is answered before any hook and counts as `unmatched` too.
 - `tenant` is the organization of the token the service verified, or `none`: no token, a rejected one or one without an
   organization. It is never read from a header or the body.
+- `status_code` is `499` for a request whose connection closed before its answer was complete: a closed browser, or the
+  gateway that gave up. Its duration ends there, so the slowest requests are in the histogram too.
 - The duration histogram has no `tenant` label. A histogram is 14 series for each combination of labels, and anybody can
   create a tenant.
 - `result` says what became of a consumed market or trade event, counted after its transaction: it changed the read

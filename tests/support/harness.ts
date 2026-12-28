@@ -36,7 +36,7 @@ export async function createHarness(options: { getKey?: AuthOptions["getKey"]; l
     },
   });
 
-  const metrics = createMetrics({ tenantOf: tenantOfRequest });
+  const metrics = createMetrics({ tenantOf: tenantOfRequest, version: "test" });
   const marketData = createMarketDataMetrics(metrics.registry, ERROR_CODES);
   const state: { draining: boolean; pingError: Error | null; refused: string[]; untried: string[] } = { draining: false, pingError: null, refused: [], untried: [] };
   const app = buildApp({

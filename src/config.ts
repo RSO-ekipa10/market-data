@@ -58,7 +58,7 @@ export interface Config {
   port: number;
   /** Where GET /metrics listens; never the API port. */
   metricsPort: number;
-  /** The running version (SERVICE_VERSION), named in the traces. */
+  /** The running version (SERVICE_VERSION), named in the traces and in the metric service_info. */
   version: string;
   /** Where the traces go (OTLP over HTTP); null sends none. */
   tracesEndpoint: string | null;

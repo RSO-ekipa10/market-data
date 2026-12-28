@@ -64,13 +64,13 @@ export async function handleTenantMessage(
   const parsed = parseJson(data);
   if (parsed === null) {
     handling.failed(new NotAnEvent());
-    logger.warn({ consumer, bytes: data.byteLength }, "A message is not JSON; it is skipped");
+    logger.error({ consumer, bytes: data.byteLength, needsPerson: true }, "A message is not JSON; it is skipped");
     return ACK;
   }
   const event = readTenantCreated(parsed.body);
   if (event.kind === "ignored") {
     handling.failed(new NotAnEvent());
-    logger.warn({ consumer, eventId: event.eventId, reason: event.reason }, "A message is not a TenantCreated event; it is skipped");
+    logger.error({ consumer, eventId: event.eventId, reason: event.reason, needsPerson: true }, "A message is not a TenantCreated event; it is skipped");
     return ACK;
   }
   handling.event({ id: event.eventId, type: event.eventType });
@@ -152,6 +152,6 @@ export async function settle(message: Delivery, verdict: Verdict, options: Settl
     logger.error({ ...where, err: error }, "A message could not be parked; it will come again");
     return message.nak(retryDelayMs);
   }
-  logger.error({ ...where, reason: verdict.reason }, "A message was parked and acknowledged");
+  logger.error({ ...where, reason: verdict.reason, needsPerson: true }, "A message was parked and acknowledged");
   message.ack();
 }

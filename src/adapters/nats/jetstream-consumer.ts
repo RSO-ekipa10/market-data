@@ -52,9 +52,12 @@ export interface JetStreamConsumerOptions {
 
 const apiCodeOf = (error: unknown): number | null => (error instanceof JetStreamApiError ? error.apiError().err_code : null);
 
+/** Gone, for example deleted a moment ago: the next attempt finds or makes it. */
+const MISSING: ReadonlySet<number> = new Set([JetStreamApiCodes.StreamNotFound, JetStreamApiCodes.ConsumerNotFound]);
+
 /** The broker is there and does not take what this version asks for. With a 5xx it is only busy or still starting. */
 const isRefusal = (error: unknown): boolean =>
-  error instanceof JetStreamApiError && error.apiError().err_code !== JetStreamApiCodes.StreamNotFound && error.apiError().code < 500;
+  error instanceof JetStreamApiError && !MISSING.has(error.apiError().err_code) && error.apiError().code < 500;
 
 /**
  * The message's `traceparent`; null without one, and when there are several. The client reads the headers only when they
@@ -85,6 +88,8 @@ export class JetStreamConsumer {
   private messages: ConsumerMessages | null = null;
   private wake: (() => void) | null = null;
   private resumed = false;
+  /** A refusal was reported, and nothing was read since. */
+  private refusalReported = false;
   private outcome: "read" | "refused" | "failed" | null = null;
 
   constructor(private readonly options: JetStreamConsumerOptions) {}
@@ -135,7 +140,12 @@ export class JetStreamConsumer {
         else this.outcome ??= "failed";
         const missing = apiCodeOf(error) === JetStreamApiCodes.StreamNotFound;
         const what = missing ? `The ${spec.stream} stream does not exist yet` : `The ${spec.stream} consumer failed`;
-        logger.warn({ ...fields, err: error }, `${what}; trying again`);
+        if (isRefusal(error) && !this.refusalReported) {
+          this.refusalReported = true;
+          logger.error({ ...fields, err: error, needsPerson: true }, `The broker refuses the ${spec.stream} consumer; none of its events are read until that is repaired`);
+        } else {
+          logger.warn({ ...fields, err: error }, `${what}; trying again`);
+        }
       }
       if (!this.stopping) await this.pause(this.options.reconnectDelayMs ?? 5000);
     }
@@ -156,6 +166,7 @@ export class JetStreamConsumer {
     // stop() may have run during the setup, when there was nothing to stop yet.
     if (this.stopping) messages.stop();
     this.outcome = "read";
+    this.refusalReported = false;
     logger.info({ consumer: spec.name, stream: spec.stream }, "Consuming events");
     try {
       for await (const message of messages) {
