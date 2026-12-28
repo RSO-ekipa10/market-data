@@ -191,6 +191,25 @@ describe("a tenant whose schema is gone", () => {
     expect(await handleMarketMessage(trade, { consumer: "test", events, logger: log })).toEqual({ kind: "ack" });
     expect(await (await own.findTenant(ACME))!.direct.queries.findMarket(RAIN)).toMatchObject({ status: "open", tradeCount: 1 });
   });
+
+  it("gets back what came since the dump when its events are read again", async () => {
+    const opened = marketOpened();
+    const trades = [450_000, 520_000, 610_000].map((price, index) => tradeExecuted(index + 1, price));
+    await receive(opened);
+    await receive(trades[0]!);
+    await dump();
+    await receive(trades[1]!);
+    await receive(trades[2]!);
+    const before = await (await own.findTenant(ACME))!.direct.queries.findMarket(RAIN);
+    await database.query(`DROP SCHEMA ${schema} CASCADE`);
+    await restore();
+
+    const results = [];
+    for (const body of [opened, ...trades, ...trades]) results.push(await receive(body));
+
+    expect(results).toEqual(["duplicate", "duplicate", "applied", "applied", "duplicate", "duplicate", "duplicate"]);
+    expect(await (await own.findTenant(ACME))!.direct.queries.findMarket(RAIN)).toEqual(before);
+  });
 });
 
 describe("the schema", () => {

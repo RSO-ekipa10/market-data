@@ -57,8 +57,9 @@ export class RecordEvent {
   private async keepAndApply(data: TenantData, { consumer, event, body }: ConsumedMessage): Promise<Recorded> {
     const { eventId, eventType, marketId } = event;
     const now = this.deps.clock.now();
-    // The inbox forgets after a while; the event log never does.
-    if (!(await data.inbox.markProcessed({ consumer, eventId, eventType, processedAt: now }))) return without("duplicate");
+    // For `tenantOf` only. Whether the event is new is up to the event log: it never forgets, and it is restored together
+    // with the tenant, while the inbox still names what came after the dump.
+    await data.inbox.markProcessed({ consumer, eventId, eventType, processedAt: now });
     if (!(await data.eventLog.append({ eventId, eventType, marketId, body, receivedAt: now }))) return without("duplicate");
     if (event.disposition === "stored") return without("not_projected");
 

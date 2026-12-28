@@ -109,7 +109,7 @@ database was busy or away never parks, however often the event was delivered, bu
 outage the first failure of another kind parks the event. A parked message goes to
 `shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
 does not exist yet is waited for. A consumer or stream that vanishes ends the reading, and the consumer is made again; it
-reads the stream from its oldest message once more, and the inbox turns away what was handled before; parked messages are tried again. The inbox of processed
+reads the stream from its oldest message once more, and what was handled before changes nothing; parked messages are tried again. The inbox of processed
 event ids is purged after 31 days, a day more than the publishers keep their messages.
 
 A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
@@ -126,7 +126,8 @@ Each tenant has a PostgreSQL schema of its own, so a query cannot reach another 
   version within its one statement.
 
 `applyToVersion` is the only code that writes an event into the read model. An event is logged and projected in one
-transaction; a tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. An
+transaction, and the unique event id of `consumed_events` turns a repeat away. The inbox does not: it is shared by all
+tenants, so it still names what a tenant restored from a backup has lost. A tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. An
 event that the inbox already has does not do that: its tenant was removed, and a repeat must not bring it back. An event
 that was never recorded cannot be told from the first one of a new tenant, so it does set the schema up. The history is
 bucketed in SQL as `toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same tests. The
