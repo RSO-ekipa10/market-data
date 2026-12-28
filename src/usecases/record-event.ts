@@ -40,7 +40,7 @@ export class RecordEvent {
     if (numberTaken) {
       logger.error({ ...fields, needsPerson: true }, "A trade came with the number of another one and is not in the read model; trading was probably restored from an older backup than this service");
     } else if (message.event.disposition === "stored" && message.event.cause === "unreadable" && result !== "duplicate") {
-      logger.warn({ ...fields, reason: message.event.reason }, "An event this version cannot read was kept");
+      logger.error({ ...fields, reason: message.event.reason, needsPerson: true }, "An event this version cannot read was kept");
     } else {
       logger.info(fields, "A market event was handled");
     }

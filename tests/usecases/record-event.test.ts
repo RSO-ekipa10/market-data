@@ -104,15 +104,18 @@ describe("recording an event", () => {
     expect(core.logger.lines.filter(({ level }) => level === "error")).toMatchObject([{ fields: { eventId: other["id"], marketId: RAIN, needsPerson: true } }]);
   });
 
-  it("keeps what it cannot project and warns only about what it cannot read", async () => {
+  it("keeps what it cannot project and asks for a person only for what it cannot read", async () => {
     const core = createCore();
     const other = { ...marketOpened(), type: "si.chance.markets.MarketCreated.v1" };
     const broken = tradeExecuted(1, 450_000, { costMicro: "ten" });
 
     expect(await core.receive(other)).toBe("not_projected");
-    expect(core.logger.messages("warn")).toEqual([]);
+    expect(core.logger.messages("error")).toEqual([]);
     expect(await core.receive(broken)).toBe("not_projected");
-    expect(core.logger.messages("warn")).toEqual(["An event this version cannot read was kept"]);
+    expect(await core.receive(broken)).toBe("duplicate");
+    expect(core.logger.lines.filter(({ level }) => level === "error")).toMatchObject([
+      { fields: { eventId: broken["id"], needsPerson: true }, message: "An event this version cannot read was kept" },
+    ]);
 
     const { eventLog, queries } = (await core.tenant(ACME)).direct;
     expect((await eventLog.readBetween(0, 100, 10)).map(({ body }) => body)).toEqual([other, broken]);

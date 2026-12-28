@@ -41,7 +41,7 @@ describe("a message of the TENANTS stream", () => {
 
     expect(await tenants(body)).toEqual({ kind: "ack" });
     expect(await core.store.direct.tenants.listIds()).toEqual([]);
-    expect(core.logger.messages("warn")).toHaveLength(1);
+    expect(core.logger.lines).toMatchObject([{ level: "error", fields: { needsPerson: true } }]);
     expect(told).toEqual(["not_an_event"]);
   });
 
@@ -114,27 +114,29 @@ describe("settling a message", () => {
       parkAfter: 20,
       retryDelayMs: 5000,
     });
-    return { answers, parked: await parking.list(null, 10) };
+    const askedFor = logger.lines.filter(({ level, fields }) => level === "error" && fields["needsPerson"] === true).length;
+    return { answers, parked: await parking.list(null, 10), askedFor };
   }
 
   const failed: Verdict = { kind: "retry", reason: "database down" };
 
   it("acknowledges what was handled", async () => {
-    expect(await run(1, { kind: "ack" })).toEqual({ answers: ["ack"], parked: [] });
+    expect(await run(1, { kind: "ack" })).toEqual({ answers: ["ack"], parked: [], askedFor: 0 });
   });
 
   it("asks for a failed message again up to the twentieth delivery, which parks it", async () => {
-    expect(await run(19, failed)).toEqual({ answers: ["nak 5000"], parked: [] });
+    expect(await run(19, failed)).toEqual({ answers: ["nak 5000"], parked: [], askedFor: 0 });
 
-    const { answers, parked } = await run(20, failed);
+    const { answers, parked, askedFor } = await run(20, failed);
     expect(answers).toEqual(["ack"]);
+    expect(askedFor).toBe(1);
     expect(parked).toEqual([
       { consumer: "markets", streamSequence: 41, subject: "chance.markets.MarketOpened.x", payload: bytes("{"), reason: "database down", deliveries: 20, parkedAt: minute(0) },
     ]);
   });
 
   it("never parks for a busy database, however often it was delivered", async () => {
-    expect(await run(500, { kind: "retry", reason: "57014", busy: true })).toEqual({ answers: ["nak 5000"], parked: [] });
+    expect(await run(500, { kind: "retry", reason: "57014", busy: true })).toEqual({ answers: ["nak 5000"], parked: [], askedFor: 0 });
   });
 
   it.each([
@@ -175,6 +177,6 @@ describe("settling a message", () => {
   });
 
   it("keeps the message with the broker when it cannot be parked", async () => {
-    expect(await run(20, failed, true)).toEqual({ answers: ["nak 5000"], parked: [] });
+    expect(await run(20, failed, true)).toEqual({ answers: ["nak 5000"], parked: [], askedFor: 0 });
   });
 });

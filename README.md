@@ -98,7 +98,7 @@ Three durable JetStream consumers named `market-data` read the streams from the 
 
 | Stream | Subjects | What happens |
 |---|---|---|
-| `TENANTS` | `chance.tenants.TenantCreated.*` | The tenant gets its schema. A message that cannot be used is logged and skipped |
+| `TENANTS` | `chance.tenants.TenantCreated.*` | The tenant gets its schema. A message that cannot be used is reported and skipped |
 | `MARKETS` | `chance.markets.>` | Every event is logged, share links included; opening, closing and resolution are also projected |
 | `TRADING` | `chance.trading.TradeExecuted.*` | Logged and projected |
 
@@ -111,6 +111,11 @@ outage the first failure of another kind parks the event. A parked message goes 
 does not exist yet is waited for. A consumer or stream that vanishes ends the reading, and the consumer is made again; it
 reads the stream from its oldest message once more, and what was handled before changes nothing; parked messages are tried again. The inbox of processed
 event ids is purged after 31 days, a day more than the publishers keep their messages.
+
+Some faults only a person can end. Each is one line of level error with `needsPerson: true`, on which an alert can
+listen: a parked message, an event that was kept although this version cannot read it, a `TenantCreated` that cannot be
+used, a consumer that the broker refuses (once until it reads again), and what ["After a restore"](#after-a-restore) and
+["The read model"](#the-read-model) name.
 
 A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
 resolve and delete the old rows of `shared.parked_events` then (`npm run parked` lists them): a new message with the

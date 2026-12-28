@@ -107,6 +107,35 @@ describe("the consumer", () => {
     expect(consumer.refused()).toBe(false);
   });
 
+  it("asks for a person once for each time the broker refuses it, also after it has read", async () => {
+    const asked = () => logger.lines.filter(({ level, fields }) => level === "error" && fields["needsPerson"] === true).length;
+    broker.creationError = REFUSED;
+    consume(await broker.up());
+    await moreWarnings();
+    expect(asked()).toBe(1);
+
+    broker.creationError = null;
+    publish();
+    await eventually(() => expect(handled).toBe(1));
+    await broker.down();
+    broker.creationError = REFUSED;
+    broker.refusing = true;
+    await broker.up();
+    await moreWarnings();
+    broker.refusing = false;
+    await eventually(() => expect(asked()).toBe(2));
+    await moreWarnings();
+    expect(asked()).toBe(2);
+  });
+
+  it("does not take a consumer that was just deleted for one that is refused", async () => {
+    broker.creationError = { code: 404, err_code: 10_014, description: "consumer not found" };
+    consume(await broker.up());
+    await moreWarnings();
+    expect(consumer.refused()).toBe(false);
+    expect(logger.messages("error")).toEqual([]);
+  });
+
   it("is not refused when the broker is away or busy, or the stream is missing", async () => {
     broker = new FakeNats(own.ports[0] as number);
     consume(broker.url);
