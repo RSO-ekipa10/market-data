@@ -12,11 +12,12 @@ import type { MarketQueries, PriceSlice, ProjectionWriter, VersionUpkeep } from 
 import type { Logger } from "../../usecases/ports/runtime.js";
 import type { ServiceData, Store, TenantData, TenantDirectory, TenantStore } from "../../usecases/ports/store.js";
 import type { VersionRecord, VersionRegistry } from "../../usecases/ports/versions.js";
-import { TenantNotReady } from "../../usecases/errors.js";
+import { TenantNotReady, TenantSchemaMissing } from "../../usecases/errors.js";
 import { withClient } from "./connection.js";
 import { connectionSilent } from "./unavailable.js";
-import { MIGRATIONS_DIRS, isLockTimeout, provisionTenantSchema, upgradeTenantSchema } from "./migrate.js";
+import { MIGRATIONS_DIRS, isLockTimeout, provisionTenantSchema, tenantState, upgradeTenantSchema } from "./migrate.js";
 import type { MigrationFolders } from "./migrate.js";
+import { MissingSchemas } from "./missing-schemas.js";
 
 /** A pool, or a connection that belongs to one open transaction. */
 type Db = Pick<pg.Pool, "query">;
@@ -65,6 +66,9 @@ function inboxOver(db: Db): Inbox {
       );
       return affected(written) === 1;
     },
+    async isEmpty() {
+      return affected(await db.query("SELECT 1 FROM shared.inbox LIMIT 1")) === 0;
+    },
     async forgetBefore(time) {
       let total = 0;
       for (;;) {
@@ -85,10 +89,6 @@ function directoryOver(ground: Ground, logger: Logger, folders: MigrationFolders
       // Its lock and the new schema belong to the transaction.
       needTransaction(ground);
       await provisionTenantSchema(db, tenantId, now, logger, folders);
-    },
-    async isRegistered(tenantId) {
-      if (!isUuid(tenantId)) return false;
-      return affected(await db.query("SELECT 1 FROM shared.tenant_registry WHERE tenant_id = $1", [tenantId])) > 0;
     },
     async listIds() {
       const found = await db.query<{ tenant_id: string }>("SELECT tenant_id FROM shared.tenant_registry ORDER BY tenant_id");
@@ -301,6 +301,8 @@ const summaryOf = (row: SummaryColumns): MarketSummary => ({
   volumeMicro: exact(row.volume_micro),
 });
 
+type PointColumns = { market_id: string; sequence: string; priced_at: Date; yes_price_micro: number; volume_micro: string };
+
 const POINT_COLUMNS = "market_id, sequence, priced_at, yes_price_micro, volume_micro";
 
 function writerOver(ground: Ground, schema: string): ProjectionWriter {
@@ -343,6 +345,18 @@ function writerOver(ground: Ground, schema: string): ProjectionWriter {
         [version, point.marketId, point.sequence, point.at, point.yesPriceMicro, point.volumeMicro],
       );
       return affected(written) === 1;
+    },
+    async findPoint(version, marketId, sequence) {
+      const found = await db.query<PointColumns>(
+        `SELECT ${POINT_COLUMNS} FROM ${points} WHERE projection_version = $1 AND market_id = $2 AND sequence = $3`,
+        [version, marketId, sequence],
+      );
+      const [row] = found.rows;
+      if (row === undefined) return null;
+      return {
+        marketId: row.market_id, sequence: exact(row.sequence), at: row.priced_at, yesPriceMicro: row.yes_price_micro,
+        volumeMicro: exact(row.volume_micro),
+      };
     },
   };
 }
@@ -498,8 +512,8 @@ export class PostgresStore implements Store {
   readonly direct: ServiceData;
   /**
    * Registered tenants whose schema this process has brought up to date, by the check that is running or has finished.
-   * Only the upgrade is remembered: whether the tenant is registered is read each time, because an organization can be
-   * removed.
+   * Only the upgrade is remembered: whether the tenant is registered and its schema there is read each time, because an
+   * organization can be removed, and a schema lost.
    */
   private readonly checked = new Map<string, Promise<void>>();
   private readonly onPool: Ground;
@@ -508,6 +522,7 @@ export class PostgresStore implements Store {
     private readonly pool: pg.Pool,
     private readonly logger: Logger = quiet,
     private readonly folders: MigrationFolders = MIGRATIONS_DIRS,
+    private readonly missing = new MissingSchemas(logger),
   ) {
     this.onPool = { db: pool, inTransaction: false };
     this.direct = serviceOver(this.onPool, logger, folders);
@@ -520,11 +535,15 @@ export class PostgresStore implements Store {
   async findTenant(tenantId: string): Promise<TenantStore | null> {
     if (!isUuid(tenantId)) return null;
     const id = tenantId.toLowerCase();
-    if (!(await this.direct.tenants.isRegistered(id))) {
-      // Restored from a backup, its schema may be older again.
-      this.checked.delete(id);
-      return null;
+    const state = await tenantState(this.pool, id);
+    // Restored from a backup, its schema may be older again.
+    if (state !== "ready") this.checked.delete(id);
+    if (state === "unknown") return null;
+    if (state === "missing") {
+      this.missing.found(tenantSchemaName(id));
+      throw new TenantSchemaMissing();
     }
+    this.missing.restored(tenantSchemaName(id));
     await this.upgradeOnFirstUse(id);
     return this.storeOf(id);
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { foldEvents } from "../../src/domain/projection.js";
+import { RecordEvent } from "../../src/usecases/record-event.js";
 import { createCore } from "../support/core.js";
 import { ACME, GLOBEX, RAIN, SNOW, marketClosed, marketOpened, marketResolved, minute, projected, tradeExecuted } from "../support/fakes.js";
 
@@ -59,11 +60,48 @@ describe("recording an event", () => {
     expect(rain?.summary?.tradeCount).toBe(1);
   });
 
+  it("takes an event that only the inbox knows: its tenant was restored from before it", async () => {
+    const core = createCore();
+    await core.receive(marketOpened());
+    const lost = tradeExecuted(1, 450_000);
+    const { eventId, eventType } = projected(lost);
+    await core.store.direct.inbox.markProcessed({ consumer: "test", eventId, eventType, processedAt: minute(0) });
+    const told: unknown[] = [];
+    const meter = { recorded: (...counted: unknown[]) => void told.push(counted) };
+    const recording = new RecordEvent({ store: core.store, clock: core.clock, logger: core.logger, meter });
+    const receive = (body: Record<string, unknown>) => recording.record({ consumer: "test", event: projected(body), body });
+
+    expect(await receive(lost)).toBe("applied");
+    const state = await stateOf(core);
+    expect(state[0]?.summary).toMatchObject({ tradeCount: 1, lastTrade: { yesPriceMicro: 450_000 } });
+
+    expect(await receive(lost)).toBe("duplicate");
+    expect(await stateOf(core)).toEqual(state);
+    expect(told).toEqual([["applied", 0], ["duplicate", null]]);
+  });
+
   it("says unchanged for a second event about a trade it has", async () => {
     const core = createCore();
     await core.receive(tradeExecuted(1, 450_000));
 
     expect(await core.receive(tradeExecuted(1, 450_000))).toBe("unchanged");
+    expect(core.logger.messages("error")).toEqual([]);
+  });
+
+  it.each([
+    ["price", tradeExecuted(1, 900_000)],
+    ["volume", tradeExecuted(1, 450_000, { costMicro: 1 })],
+    ["time", tradeExecuted(1, 450_000, { executedAt: minute(500).toISOString() })],
+  ])("asks for a person, once, when a trade has the number of another one with a different %s", async (_what, other) => {
+    const core = createCore();
+    await core.receive(tradeExecuted(1, 450_000));
+    const state = await stateOf(core);
+
+    expect(await core.receive(other)).toBe("unchanged");
+    expect(await core.receive(other)).toBe("duplicate");
+
+    expect(await stateOf(core)).toEqual(state);
+    expect(core.logger.lines.filter(({ level }) => level === "error")).toMatchObject([{ fields: { eventId: other["id"], marketId: RAIN, needsPerson: true } }]);
   });
 
   it("keeps what it cannot project and warns only about what it cannot read", async () => {

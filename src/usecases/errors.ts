@@ -60,6 +60,9 @@ export class TenantNotReady extends Unavailable {
   }
 }
 
+/** A tenant whose stored data is gone. To a client it is one that is not ready; only a restore ends it. */
+export class TenantSchemaMissing extends TenantNotReady {}
+
 export class HistoryPaused extends Unavailable {
   constructor() {
     super("history_paused", 30, "Price history is paused; please try again later");

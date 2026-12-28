@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectionEvent } from "../../src/domain/consumed.js";
 import { toCandles } from "../../src/domain/history.js";
-import { foldEvents } from "../../src/domain/projection.js";
+import { foldEvents, pointOf } from "../../src/domain/projection.js";
 import { applyToVersion } from "../../src/usecases/apply-event.js";
 import type { ParkedMessage } from "../../src/usecases/ports/delivery.js";
 import type { ReceivedEvent } from "../../src/usecases/ports/event-log.js";
@@ -275,6 +275,20 @@ export function describeStore(create: () => Store): void {
     });
   });
 
+  it("finds a price point of one version again as it was written", async () => {
+    const tenant = await tenantStore();
+    const trade = projected(tradeExecuted(1, 450_000));
+    await apply(tenant, trade);
+    const [found, ...none] = await tenant.transaction(async ({ writer }) => [
+      await writer.findPoint(1, RAIN, 1),
+      await writer.findPoint(1, RAIN, 2),
+      await writer.findPoint(1, SNOW, 1),
+      await writer.findPoint(2, RAIN, 1),
+    ]);
+    expect(found).toEqual(pointOf(trade));
+    expect(none).toEqual([null, null, null]);
+  });
+
   describe("shared tables", () => {
     it("records an event once per consumer until it is purged", async () => {
       const { inbox } = create().direct;
@@ -282,11 +296,15 @@ export function describeStore(create: () => Store): void {
       expect(await inbox.wasProcessed(entry.consumer, entry.eventId)).toBe(false);
       expect([await inbox.markProcessed(entry), await inbox.markProcessed(entry)]).toEqual([true, false]);
       expect(await inbox.wasProcessed(entry.consumer, entry.eventId)).toBe(true);
+      expect(await inbox.isEmpty()).toBe(false);
       expect(await inbox.wasProcessed(`${entry.consumer}-2`, entry.eventId)).toBe(false);
       expect(await inbox.markProcessed({ ...entry, consumer: `${entry.consumer}-2` })).toBe(true);
       expect(await inbox.forgetBefore(minute(0))).toBe(0);
       expect(await inbox.forgetBefore(minute(1))).toBeGreaterThanOrEqual(2);
       expect(await inbox.markProcessed(entry)).toBe(true);
+      // The other tests keep nothing here that they read again.
+      await inbox.forgetBefore(minute(1_000_000));
+      expect(await inbox.isEmpty()).toBe(true);
     });
 
     it("parks a message with its bytes and never overwrites another one", async () => {

@@ -36,6 +36,8 @@ export interface JetStreamConsumerOptions {
   /** Judges one message body, and tells the trace what it finds in it. */
   handle: (data: Uint8Array, handling: Handling) => Promise<Verdict>;
   parking: ParkingLot;
+  /** Asked once, before the first read, when messages of the stream were acknowledged earlier. */
+  onResume?: (stream: string) => Promise<void>;
   clock: Clock;
   logger: Logger;
   /** Default 20. */
@@ -82,6 +84,7 @@ export class JetStreamConsumer {
   private stopping = false;
   private messages: ConsumerMessages | null = null;
   private wake: (() => void) | null = null;
+  private resumed = false;
   private outcome: "read" | "refused" | "failed" | null = null;
 
   constructor(private readonly options: JetStreamConsumerOptions) {}
@@ -192,7 +195,9 @@ export class JetStreamConsumer {
       filter_subjects: filterSubjects,
     };
     try {
-      await manager.consumers.info(stream, DURABLE_NAME);
+      const { ack_floor: acknowledged } = await manager.consumers.info(stream, DURABLE_NAME);
+      // Not the stream's sequence, which a consumer that has read nothing has too.
+      if (!this.resumed && acknowledged.consumer_seq > 0) await this.options.onResume?.(stream);
     } catch (error) {
       if (apiCodeOf(error) !== JetStreamApiCodes.ConsumerNotFound) throw error;
       await manager.consumers.add(stream, {
@@ -201,8 +206,10 @@ export class JetStreamConsumer {
         ack_policy: AckPolicy.Explicit,
         deliver_policy: DeliverPolicy.All,
       });
+      this.resumed = true;
       return;
     }
+    this.resumed = true;
     await manager.consumers.update(stream, DURABLE_NAME, settings);
   }
 

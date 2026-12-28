@@ -123,7 +123,7 @@ describe("the limits of the pools", () => {
       const found = run(statement);
       return sql.includes("state <> 'retired'") ? found.then(() => ({ rows: [{ version: 1, state: "active" }] })) : found;
     };
-    const registered = () => Promise.resolve({ rows: [], rowCount: 1 });
+    const registered = () => Promise.resolve({ rows: [{ there: true }], rowCount: 1 });
     const tenant = await new PostgresStore({ connect: () => Promise.resolve(connection), query: registered } as never).findTenant("018f3c1e-7a00-7000-8000-0000000000aa");
     asked.length = 0;
 
@@ -145,8 +145,8 @@ describe("the migrations on a server that goes silent", () => {
     const warnings: unknown[] = [];
     const query = (sql: string) => {
       asked.push(sql);
-      if (sql.includes(`CREATE SCHEMA IF NOT EXISTS ${tenant}`)) return Promise.reject(new Error("Query read timeout"));
-      return Promise.resolve({ rows: sql.includes("FROM shared.tenant_registry") ? [{ schema_name: tenant }] : [] });
+      if (sql.includes(`FROM ${tenant}.schema_migrations`)) return Promise.reject(new Error("Query read timeout"));
+      return Promise.resolve({ rows: sql.includes("FROM shared.tenant_registry") ? [{ schema_name: tenant, there: true }] : [] });
     };
     const client = { query, on: () => undefined, removeListener: () => undefined, release: (error?: Error) => released.push(error) };
 

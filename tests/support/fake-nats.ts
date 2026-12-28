@@ -33,6 +33,7 @@ interface Consumer {
   /** Delivered and not judged yet, by the number in the reply subject. */
   inHand: Map<string, Message>;
   pulls: Pull[];
+  acknowledged: number;
 }
 
 interface Stream {
@@ -176,7 +177,7 @@ export class FakeNats {
     if (action === "CREATE" && !stream.consumers.has(name)) {
       const { config } = JSON.parse(body) as { config: Record<string, unknown> };
       const waiting = config["deliver_policy"] === "all" ? stream.messages.map((message) => ({ ...message })) : [];
-      stream.consumers.set(name, { config, waiting, inHand: new Map(), pulls: [] });
+      stream.consumers.set(name, { config, waiting, inHand: new Map(), pulls: [], acknowledged: 0 });
     }
     const consumer = stream.consumers.get(name);
     if (consumer === undefined) {
@@ -189,7 +190,7 @@ export class FakeNats {
       return;
     }
     const none = { consumer_seq: 0, stream_seq: 0 };
-    say({ stream_name: streamName, name, created: new Date(0), config: consumer.config, delivered: none, ack_floor: none, num_ack_pending: 0, num_redelivered: 0, num_waiting: 0, num_pending: consumer.waiting.length });
+    say({ stream_name: streamName, name, created: new Date(0), config: consumer.config, delivered: none, ack_floor: { ...none, consumer_seq: consumer.acknowledged }, num_ack_pending: 0, num_redelivered: 0, num_waiting: 0, num_pending: consumer.waiting.length });
   }
 
   private deliver(streamName: string, name: string, consumer: Consumer): void {
@@ -218,6 +219,7 @@ export class FakeNats {
     const [kind = "", options] = body.split(" ");
     const delay = kind === "-NAK" && options !== undefined ? (JSON.parse(options) as { delay: number }).delay / 1_000_000 : null;
     this.verdicts.push({ subject: message.subject, delivery: message.deliveries, kind, delayMs: delay });
+    if (kind === "+ACK") consumer.acknowledged += 1;
     if (kind !== "-NAK") return;
     consumer.waiting.push(message);
     this.deliver(streamName, name, consumer);

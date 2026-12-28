@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { handleMarketMessage, handleTenantMessage, settle } from "../../src/adapters/nats/message-handlers.js";
 import type { Delivery, Verdict } from "../../src/adapters/nats/message-handlers.js";
-import { TenantNotReady } from "../../src/usecases/errors.js";
+import { TenantNotReady, TenantSchemaMissing } from "../../src/usecases/errors.js";
 import { createCore } from "../support/core.js";
 import { ACME, RAIN, marketOpened, minute, tenantCreated } from "../support/fakes.js";
 
@@ -150,6 +150,21 @@ describe("settling a message", () => {
       logger: createCore().logger,
     });
     expect(verdict).toMatchObject({ kind: "retry", busy });
+  });
+
+  it("parks at its first delivery the event of a tenant whose schema is gone", async () => {
+    const gone = () => Promise.reject(new TenantSchemaMissing());
+    const { logger } = createCore();
+    const verdicts = [
+      await handleMarketMessage(bytes(marketOpened()), { consumer: "markets", events: { record: gone }, logger }),
+      await handleTenantMessage(bytes(tenantCreated()), { consumer: "tenants", tenants: { provision: gone }, logger }),
+    ];
+
+    for (const verdict of verdicts) {
+      const { answers, parked } = await run(1, verdict);
+      expect(answers).toEqual(["ack"]);
+      expect(parked).toMatchObject([{ reason: "The tenant's schema is gone; retry this once it is restored", deliveries: 1 }]);
+    }
   });
 
   it("parks at once what no delivery can store", async () => {

@@ -32,7 +32,7 @@ The figures trail a trade by the time its event takes to arrive.
 A request needs a token of the identity provider. Traders and tenant admins read everything of their own tenant, also
 while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet, or
 has been removed, answers `503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is
-busy.
+busy, or is gone.
 
 The identity provider's signing keys are fetched again every ten minutes and kept for up to an hour while that fails, so
 a restart of the provider rejects nobody it has signed a token for. After that hour, and for a token signed with a key
@@ -103,12 +103,13 @@ Three durable JetStream consumers named `market-data` read the streams from the 
 | `TRADING` | `chance.trading.TradeExecuted.*` | Logged and projected |
 
 A message is acknowledged after the database commit. One that fails is delivered again after 5 seconds, and on its
-twentieth failed delivery it is parked; one that no delivery could store is parked at once. A failure because the
+twentieth failed delivery it is parked; one that no delivery could store is parked at once, and so is the event of a
+tenant whose schema is gone. A failure because the
 database was busy or away never parks, however often the event was delivered, but it counts as a delivery: after a long
 outage the first failure of another kind parks the event. A parked message goes to
 `shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
 does not exist yet is waited for. A consumer or stream that vanishes ends the reading, and the consumer is made again; it
-reads the stream from its oldest message once more, and the inbox turns away what was handled before; parked messages are tried again. The inbox of processed
+reads the stream from its oldest message once more, and what was handled before changes nothing; parked messages are tried again. The inbox of processed
 event ids is purged after 31 days, a day more than the publishers keep their messages.
 
 A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
@@ -125,7 +126,8 @@ Each tenant has a PostgreSQL schema of its own, so a query cannot reach another 
   version within its one statement.
 
 `applyToVersion` is the only code that writes an event into the read model. An event is logged and projected in one
-transaction; a tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. An
+transaction, and the unique event id of `consumed_events` turns a repeat away. The inbox does not: it is shared by all
+tenants, so it still names what a tenant restored from a backup has lost. A tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. An
 event that the inbox already has does not do that: its tenant was removed, and a repeat must not bring it back. An event
 that was never recorded cannot be told from the first one of a new tenant, so it does set the schema up. The history is
 bucketed in SQL as `toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same tests. The
@@ -135,7 +137,9 @@ The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
 for longer. What fails for one tenant holds up no other: they are migrated before the run counts as failed. The start
 still counts it as failed, so a fault that lasts (a file that was changed, a script that a schema refuses) ends the
-process after the last of its 20 attempts, and Kubernetes starts it again. During an update the version before may give a new tenant its
+process after the last of its 20 attempts, and Kubernetes starts it again. A registered tenant whose schema is gone
+(dropped by hand, or half a restore) gets no new one: it would look like a tenant without any markets. One line of level
+error with `needsPerson: true` names the schema, and the others are served. During an update the version before may give a new tenant its
 schema without the newest files, so all schemas are looked through again 30 s, 2 min and 10 min after the start
 ([`schema-recheck.ts`](src/adapters/postgres/schema-recheck.ts)).
 
@@ -187,6 +191,49 @@ kubectl exec deploy/market-data -- node --max-old-space-size=96 dist/replay.js
 kubectl exec deploy/market-data -- node dist/replay.js --status
 kubectl exec deploy/market-data -- node --max-old-space-size=96 dist/parked.js
 ```
+
+## After a restore
+
+The position in the streams is kept by the broker, not by this database. So a database that was lost, or was put back
+from a backup, gets only what comes next: the events between the backup and now do not come again by themselves. What to
+do depends on what else went back:
+
+- **Only `market_data` went back**, whole or for one tenant (`tenant.sh restore <tenant id> market_data`): once it is
+  restored, delete the durable consumers as below. The service makes them again within a minute, also while it runs, and
+  reads the streams from their oldest message, for all tenants; what it still has changes nothing.
+- **`trading` or `markets` went back too**, or the whole server: leave the consumers alone. The streams still hold the
+  trades and markets that the restore has undone, and reading them again would bring those back here.
+
+When trading goes back, take `market_data` back with it, from the same dump: trading gives out the numbers of its trades
+since then a second time.
+
+This deletes the consumers, for the first case only:
+
+```bash
+kubectl exec -i -n prod deploy/market-data -- node --input-type=module - <<'EOF'
+import { jetstreamManager } from "@nats-io/jetstream";
+import { connect } from "@nats-io/transport-node";
+const connection = await connect({ servers: process.env.NATS_URL });
+const manager = await jetstreamManager(connection);
+for (const stream of ["TENANTS", "MARKETS", "TRADING"]) console.log(stream, await manager.consumers.delete(stream, "market-data"));
+await connection.close();
+EOF
+```
+
+Backups, the scripts that restore one and the same rule for every service are described in the repository
+[`database`](https://github.com/RSO-ekipa10/database).
+
+- **A tenant whose schema was gone**: its events were parked meanwhile. When only `market_data` was restored,
+  `npm run parked -- --retry` takes them in and clears the list. When trading or markets went back too, do not retry
+  those from before the restore: they are undone as well.
+- **An empty database**: a tenant answers `503 tenant_not_ready` until its first event, and then lists only what came
+  since. At start the service says so in one line of level error with `needsPerson: true`, when it holds no tenant and no
+  processed event but messages were acknowledged earlier. It cannot tell an older database from a current one.
+- **trading went back alone**: a trade whose number is taken by another one is kept in `consumed_events` but does not
+  reach the prices, and `afterSequence` takes the other one for it; each is a line of level error with
+  `needsPerson: true`.
+
+What is older than the streams (30 days) comes only from the backup, or from a file (below).
 
 ## State older than the streams
 

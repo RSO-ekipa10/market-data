@@ -11,6 +11,7 @@ export interface ProjectionWriter {
   saveSummary(version: number, summary: MarketSummary): Promise<void>;
   /** False when the market has a point with that sequence already. The market's summary has to exist. */
   insertPoint(version: number, point: PricePoint): Promise<boolean>;
+  findPoint(version: number, marketId: string, sequence: number): Promise<PricePoint | null>;
 }
 
 /** What a rebuild needs to judge a version before the switch and to clear one away after it. */

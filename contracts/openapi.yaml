@@ -357,7 +357,7 @@ components:
     ServiceUnavailable:
       description: |
         Ask again after `Retry-After`. `identity_provider_unavailable`: the signing keys cannot be fetched.
-        `tenant_not_ready`: the tenant is still being set up here, or its schema cannot be upgraded just now.
+        `tenant_not_ready`: the tenant is still being set up here, or its data is not available just now.
         `history_paused`: the history is switched off.
         `database_unavailable`: the database is out of reach or too busy.
       headers:

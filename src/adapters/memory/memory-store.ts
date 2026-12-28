@@ -79,7 +79,6 @@ function serviceData({ inTransaction, run }: Access): ServiceData {
         tenantSchemaName(tenantId);
         register(world, tenantId);
       }),
-    isRegistered: (tenantId) => run((world) => world.tenants.has(tenantId.toLowerCase())),
     listIds: () => run((world) => [...world.tenants.keys()].sort()),
   };
 
@@ -92,6 +91,7 @@ function serviceData({ inTransaction, run }: Access): ServiceData {
         world.inbox.set(key, structuredClone(entry));
         return true;
       }),
+    isEmpty: () => run((world) => world.inbox.size === 0),
     forgetBefore: (time) =>
       run((world) => {
         const old = [...world.inbox].filter(([, entry]) => entry.processedAt < time);
@@ -217,6 +217,8 @@ function tenantData(tenantId: string, access: Access): TenantData {
         points.set(pointKey(point), structuredClone(point));
         return true;
       }),
+    findPoint: (version, marketId, sequence) =>
+      run((tenant) => structuredClone(versionOf(tenant, version).points.get(`${marketId.toLowerCase()}/${sequence}`) ?? null)),
   };
 
   const upkeep: VersionUpkeep = {
@@ -323,7 +325,7 @@ export class MemoryStore implements Store {
   async findTenant(tenantId: string): Promise<TenantStore | null> {
     if (!isUuid(tenantId)) return null;
     const id = tenantId.toLowerCase();
-    if (!(await this.direct.tenants.isRegistered(id))) {
+    if (!(await this.access.run((world) => world.tenants.has(id)))) {
       if (this.options.autoProvision !== true) return null;
       this.options.logger?.info({ tenantId: id }, "Tenant provisioned on first use");
       return this.ensureTenant(id);
