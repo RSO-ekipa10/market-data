@@ -1,4 +1,3 @@
-import { createRemoteJWKSet } from "jose";
 import { InboxPurge } from "./adapters/maintenance.js";
 import { MemoryStore } from "./adapters/memory/memory-store.js";
 import { createMarketDataMetrics } from "./adapters/metrics/market-data-metrics.js";
@@ -30,6 +29,7 @@ import { buildApp } from "./web/app.js";
 import { tenantOfRequest } from "./web/auth.js";
 import { ERROR_CODES } from "./web/graphql/errors.js";
 import { refusedWhilePaused } from "./web/problems.js";
+import { signingKeys } from "./web/signing-keys.js";
 
 // Composition root: the only place that wires configuration, logger, store, consumers and web application together.
 
@@ -157,7 +157,15 @@ async function start(): Promise<void> {
       refusedConsumers: () => consumers.filter((consumer) => consumer.refused()).map((consumer) => consumer.name),
     },
     isUnavailable: databaseUnavailable,
-    auth: { issuer, audience, rolesClaim, tenantClaim, getKey: createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) },
+    auth: {
+      issuer,
+      audience,
+      rolesClaim,
+      tenantClaim,
+      getKey: signingKeys(new URL(jwksUrl), {
+        onStale: (error) => logger.warn({ err: error }, "The signing keys cannot be fetched again; the last ones stand in"),
+      }),
+    },
     local,
     graphql: config.graphql,
     useCases: {

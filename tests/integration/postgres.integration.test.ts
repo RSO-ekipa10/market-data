@@ -15,7 +15,8 @@ import { startTracing } from "../../src/adapters/tracing/tracing.js";
 import { tenantSchemaName } from "../../src/domain/tenant.js";
 import { applyToVersion } from "../../src/usecases/apply-event.js";
 import { TenantNotReady } from "../../src/usecases/errors.js";
-import { RAIN, marketOpened, minute, projected } from "../support/fakes.js";
+import { RecordEvent } from "../../src/usecases/record-event.js";
+import { ACME, RAIN, marketOpened, minute, projected } from "../support/fakes.js";
 import { describeStore } from "../support/store-contract.js";
 import { startTraceStore } from "../support/traces.js";
 
@@ -100,6 +101,29 @@ describe("the PostgreSQL store", () => {
     }
     await batch;
     expect(await restart).toMatchObject({ start: "restarted", record: { rebuiltThrough: 0, unreadableEvents: 0 } });
+  });
+
+  it("forgets a removed tenant, and no repeat of its events brings it back", async () => {
+    const empty = await emptyDatabase();
+    try {
+      await runMigrations(empty, logger);
+      const warm = new PostgresStore(empty, logger);
+      const events = new RecordEvent({ store: warm, clock: { now: () => minute(0) }, logger });
+      const body = marketOpened();
+      const message = { consumer: "markets", event: projected(body), body };
+      expect(await events.record(message)).toBe("applied");
+      expect(await warm.findTenant(ACME)).not.toBeNull();
+
+      // As an operator removes one: its schema and its rows in the shared tables that name it, in one transaction.
+      await empty.query(`DROP SCHEMA ${tenantSchemaName(ACME)} CASCADE; DELETE FROM shared.tenant_registry WHERE tenant_id = '${ACME}'`);
+
+      expect(await warm.findTenant(ACME)).toBeNull();
+      expect(await events.record(message)).toBe("duplicate");
+      expect((await empty.query("SELECT to_regnamespace($1) AS schema", [tenantSchemaName(ACME)])).rows).toEqual([{ schema: null }]);
+      expect((await empty.query("SELECT 1 FROM shared.tenant_registry")).rowCount).toBe(0);
+    } finally {
+      await empty.end();
+    }
   });
 
   it("serves a tenant that needs no migration while the migration lock is taken", async () => {

@@ -30,8 +30,13 @@ The figures trail a trade by the time its event takes to arrive.
 | `POST /v1/market-data/graphql` | The same three reads as [GraphQL](#graphql) queries |
 
 A request needs a token of the identity provider. Traders and tenant admins read everything of their own tenant, also
-while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet answers
-`503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is busy.
+while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet, or
+has been removed, answers `503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is
+busy.
+
+The identity provider's signing keys are fetched again every ten minutes and kept for up to an hour while that fails, so
+a restart of the provider rejects nobody it has signed a token for. After that hour, and for a token signed with a key
+the service has not seen, the answer is `503 identity_provider_unavailable`.
 
 ### GraphQL
 
@@ -119,9 +124,11 @@ Each tenant has a PostgreSQL schema of its own, so a query cannot reach another 
   version within its one statement.
 
 `applyToVersion` is the only code that writes an event into the read model. An event is logged and projected in one
-transaction; a tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. The
-history is bucketed in SQL as `toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same
-tests. The schema `shared` holds the tenant registry, the inbox of processed events and the parked messages.
+transaction; a tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. An
+event that the inbox already has does not do that: its tenant was removed, and a repeat must not bring it back. An event
+that was never recorded cannot be told from the first one of a new tenant, so it does set the schema up. The history is
+bucketed in SQL as `toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same tests. The
+schema `shared` holds the tenant registry, the inbox of processed events and the parked messages.
 
 The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every tenant schema. An applied file never
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries
@@ -212,7 +219,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `LOG_LEVEL` | `info` | **runtime.** `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
 | `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
-| `DATABASE_POOL_MAX` | `5` | Most connections to the database, 1 to 50 |
+| `DATABASE_POOL_MAX` | `5` (the chart sets `4`) | Most connections to the database, 1 to 50 |
 | `NATS_URL` | required (local: none) | The NATS server with JetStream, `nats://` or `tls://`. Only `APP_ENV=local` may leave it out, and nothing is then consumed |
 
 | `AUTH_JWKS_URL` | required (local: Keycloak on port 8081) | Where the identity provider publishes the keys that sign its tokens |
@@ -448,7 +455,8 @@ with `200`, 95 % of them within 44 ms.
   connections. A Pod that is stopping keeps its own for some seconds; a new one that is refused meanwhile tries again.
   With one Pod a deploy therefore leaves a gap of a few seconds on the read side. A new Pod that does not get ready makes
   the gap last until the release is taken back.
-- **Connections.** Two busy Pods may hold all 10, and a command run then can be refused one.
+- **Connections.** Two busy Pods hold at most 8 of the 10, so that one stays free: a role at its limit is turned away
+  on every database. A command opens up to 2 more.
 - **Limits.** The node is small: a second Pod may wait until the cluster has a second node (ADR-063).
 
 To watch it: `kubectl get hpa market-data -n prod --watch`.

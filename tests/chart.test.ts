@@ -189,6 +189,22 @@ describe("chart autoscaling", () => {
     expect(fileText("helm/values.yaml")).toMatch(/^autoscaling:\r?\n {2}enabled: false$/m);
     expect(fileText("helm/values-prod.yaml")).toMatch(/^autoscaling:\r?\n {2}enabled: true$/m);
     type Schema = { properties: { autoscaling: { properties: { maxReplicas: { maximum: number } } } } };
-    expect((JSON.parse(fileText("helm/values.schema.json")) as Schema).properties.autoscaling.properties.maxReplicas.maximum).toBe(2);
+    const { maximum } = (JSON.parse(fileText("helm/values.schema.json")) as Schema).properties.autoscaling.properties.maxReplicas;
+    expect(maximum).toBe(2);
+    // The role may hold 10, and one has to stay free.
+    const { env } = parse(fileText("helm/values.yaml")) as { env: { DATABASE_POOL_MAX: string } };
+    expect(maximum * Number(env.DATABASE_POOL_MAX)).toBeLessThan(10);
+  });
+});
+
+describe("chart startup probe", () => {
+  it("waits longer than the start goes on trying to reach the database", () => {
+    const main = fileText("src/main.ts");
+    const constant = (name: string): number => Number(new RegExp(`const ${name} = (\\d+);`).exec(main)![1]);
+    // Each attempt may also wait 3 s for its connection (createMigrationPool).
+    const trying = constant("MIGRATION_ATTEMPTS") * (constant("MIGRATION_PAUSE_MS") + 3000);
+    const { probes } = parse(fileText("helm/values.yaml")) as { probes: { startup: { periodSeconds: number; failureThreshold: number } } };
+
+    expect(probes.startup.periodSeconds * probes.startup.failureThreshold * 1000).toBeGreaterThan(trying);
   });
 });
