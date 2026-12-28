@@ -12,6 +12,7 @@ import type { Verdict } from "../../src/adapters/nats/message-handlers.js";
 import { startTracing } from "../../src/adapters/tracing/tracing.js";
 import { createCore } from "../support/core.js";
 import { ACME, RAIN, marketOpened, tenantCreated, tradeExecuted } from "../support/fakes.js";
+import { ownPorts } from "../support/ports.js";
 import { startTraceStore } from "../support/traces.js";
 
 // Needs a running Docker daemon: `npm run test:integration`. The streams belong to the publishers, so each test creates
@@ -26,12 +27,12 @@ let connection: NatsConnection;
 let manager: JetStreamManager;
 let publisher: JetStreamClient;
 
+/** A new broker with nothing in it. */
+const startBroker = (port: number | { container: number; host: number } = 4222): Promise<StartedTestContainer> =>
+  new GenericContainer("nats:2.15.2-alpine").withCommand(["--jetstream"]).withExposedPorts(port).withWaitStrategy(Wait.forLogMessage(/Server is ready/)).start();
+
 beforeAll(async () => {
-  container = await new GenericContainer("nats:2.15.2-alpine")
-    .withCommand(["--jetstream"])
-    .withExposedPorts(4222)
-    .withWaitStrategy(Wait.forLogMessage(/Server is ready/))
-    .start();
+  container = await startBroker();
   url = `nats://${container.getHost()}:${String(container.getMappedPort(4222))}`;
   connection = await connect({ servers: url });
   manager = await jetstreamManager(connection);
@@ -43,23 +44,23 @@ afterAll(async () => {
   await container?.stop();
 });
 
-async function waitUntil(condition: () => boolean | Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 10_000;
+async function waitUntil(condition: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> {
+  const deadline = Date.now() + ms;
   while (!(await condition())) {
     if (Date.now() > deadline) throw new Error("The condition did not hold in time");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
 
-const createStream = (spec: ConsumerSpec): Promise<unknown> =>
-  manager.streams.add({ name: spec.stream, subjects: [`chance.${spec.stream.toLowerCase()}.>`] });
+const createStream = (spec: ConsumerSpec, on = manager): Promise<unknown> =>
+  on.streams.add({ name: spec.stream, subjects: [`chance.${spec.stream.toLowerCase()}.>`] });
 
 const publish = (subject: string, body: string): Promise<unknown> => publisher.publish(subject, new TextEncoder().encode(body));
 
 /** Nothing is left to deliver and everything delivered was acknowledged. */
-const settled = (spec: ConsumerSpec) => async (): Promise<boolean> => {
+const settled = (spec: ConsumerSpec, on = manager) => async (): Promise<boolean> => {
   // Before the first start the durable does not exist yet.
-  const info = await manager.consumers.info(spec.stream, DURABLE).catch(() => null);
+  const info = await on.consumers.info(spec.stream, DURABLE).catch(() => null);
   return info !== null && info.num_pending === 0 && info.num_ack_pending === 0;
 };
 
@@ -168,6 +169,68 @@ describe("JetStreamConsumer", () => {
     await publish(`chance.markets.MarketOpened.${ACME}`, "late");
 
     await waitUntil(() => handled.length === 1);
+  });
+
+  it("takes the streams up again, without a restart, when the broker comes back without its storage", { timeout: 180_000 }, async () => {
+    // The same address before and after, as a Service in the cluster has.
+    const own = await ownPorts();
+    let broker: StartedTestContainer | undefined;
+    let client: NatsConnection | undefined;
+    const emptyBroker = async (): Promise<{ on: JetStreamManager; send: (bodies: [string, object][]) => Promise<void>; address: string }> => {
+      await client?.close();
+      await broker?.stop();
+      broker = await startBroker({ container: 4222, host: own.ports[0]! });
+      const address = `nats://${broker.getHost()}:${String(own.ports[0])}`;
+      client = await connect({ servers: address });
+      const publishing = jetstream(client);
+      return {
+        address,
+        on: await jetstreamManager(client),
+        send: async (bodies) => {
+          for (const [subject, body] of bodies) await publishing.publish(subject, new TextEncoder().encode(JSON.stringify(body)));
+        },
+      };
+    };
+
+    const { logger } = core;
+    const handlers: [ConsumerSpec, JetStreamConsumerOptions["handle"]][] = [
+      [TENANTS_CONSUMER, (data, handling) => handleTenantMessage(data, { consumer: "tenants", tenants: core.provisioning, logger, handling })],
+      [MARKETS_CONSUMER, (data, handling) => handleMarketMessage(data, { consumer: "markets", events: core.recording, logger, handling })],
+      [TRADING_CONSUMER, (data, handling) => handleMarketMessage(data, { consumer: "trading", events: core.recording, logger, handling })],
+    ];
+    const before: [string, object][] = [
+      [`chance.tenants.TenantCreated.${ACME}`, tenantCreated()],
+      [`chance.markets.MarketOpened.${ACME}`, marketOpened()],
+      [SUBJECT, tradeExecuted(1, 450_000)],
+    ];
+    const trades = async (): Promise<number | undefined> => (await (await core.tenant(ACME)).direct.queries.findMarket(RAIN))?.tradeCount;
+
+    try {
+      const first = await emptyBroker();
+      for (const spec of ALL) await createStream(spec, first.on);
+      for (const [spec, handle] of handlers) start(spec, { url: first.address, handle });
+      await first.send(before);
+      for (const spec of ALL) await waitUntil(settled(spec, first.on));
+      expect(await trades()).toBe(1);
+
+      const second = await emptyBroker();
+      // Two publishers make their streams at once; the third only after its consumer has missed the stream.
+      await createStream(TENANTS_CONSUMER, second.on);
+      await createStream(MARKETS_CONSUMER, second.on);
+      await waitUntil(() => core.logger.messages("warn").includes("The TRADING stream does not exist yet; trying again"), 60_000);
+      await createStream(TRADING_CONSUMER, second.on);
+      // What was already recorded comes once more, at the positions the lost messages had.
+      await second.send([...before, [SUBJECT, tradeExecuted(2, 500_000)]]);
+
+      for (const spec of ALL) await waitUntil(settled(spec, second.on), 60_000);
+      expect(await trades()).toBe(2);
+      expect(logger.messages("error")).toEqual([]);
+    } finally {
+      await Promise.all(started.map((consumer) => consumer.stop()));
+      await client?.close();
+      await broker?.stop();
+      await own.release();
+    }
   });
 
   it("splits the messages between two replicas that share a durable consumer", async () => {
