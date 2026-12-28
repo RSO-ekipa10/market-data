@@ -84,6 +84,7 @@ function serviceData({ inTransaction, run }: Access): ServiceData {
   };
 
   const inbox: Inbox = {
+    wasProcessed: (consumer, eventId) => run((world) => world.inbox.has(`${consumer}/${eventId.toLowerCase()}`)),
     markProcessed: (entry) =>
       run((world) => {
         const key = `${entry.consumer}/${entry.eventId.toLowerCase()}`;

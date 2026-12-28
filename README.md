@@ -30,8 +30,9 @@ The figures trail a trade by the time its event takes to arrive.
 | `POST /v1/market-data/graphql` | The same three reads as [GraphQL](#graphql) queries |
 
 A request needs a token of the identity provider. Traders and tenant admins read everything of their own tenant, also
-while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet answers
-`503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is busy.
+while it is suspended; a `platform-admin` reads no tenant's data. A tenant that is not set up here yet, or
+has been removed, answers `503 tenant_not_ready`, and so does one whose schema cannot be upgraded because a table is
+busy.
 
 The identity provider's signing keys are fetched again every ten minutes and kept for up to an hour while that fails, so
 a restart of the provider rejects nobody it has signed a token for. After that hour, and for a token signed with a key
@@ -123,9 +124,11 @@ Each tenant has a PostgreSQL schema of its own, so a query cannot reach another 
   version within its one statement.
 
 `applyToVersion` is the only code that writes an event into the read model. An event is logged and projected in one
-transaction; a tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. The
-history is bucketed in SQL as `toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same
-tests. The schema `shared` holds the tenant registry, the inbox of processed events and the parked messages.
+transaction; a tenant whose first market event arrives before its `TenantCreated` gets its schema there and then. An
+event that the inbox already has does not do that: its tenant was removed, and a repeat must not bring it back. An event
+that was never recorded cannot be told from the first one of a new tenant, so it does set the schema up. The history is
+bucketed in SQL as `toCandles` buckets it, and the PostgreSQL store and an in-memory store pass the same tests. The
+schema `shared` holds the tenant registry, the inbox of processed events and the parked messages.
 
 The SQL is in [`migrations`](migrations): `shared` once, `tenant` once for every tenant schema. An applied file never
 changes. A migration waits at most 2 seconds for a table lock and then fails, so that it never holds up other queries

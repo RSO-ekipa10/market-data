@@ -279,7 +279,10 @@ export function describeStore(create: () => Store): void {
     it("records an event once per consumer until it is purged", async () => {
       const { inbox } = create().direct;
       const entry = { consumer: `c-${freshId()}`, eventId: freshId(), eventType: "t", processedAt: minute(0) };
+      expect(await inbox.wasProcessed(entry.consumer, entry.eventId)).toBe(false);
       expect([await inbox.markProcessed(entry), await inbox.markProcessed(entry)]).toEqual([true, false]);
+      expect(await inbox.wasProcessed(entry.consumer, entry.eventId)).toBe(true);
+      expect(await inbox.wasProcessed(`${entry.consumer}-2`, entry.eventId)).toBe(false);
       expect(await inbox.markProcessed({ ...entry, consumer: `${entry.consumer}-2` })).toBe(true);
       expect(await inbox.forgetBefore(minute(0))).toBe(0);
       expect(await inbox.forgetBefore(minute(1))).toBeGreaterThanOrEqual(2);

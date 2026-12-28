@@ -54,6 +54,10 @@ function needTransaction({ inTransaction }: Ground): void {
 
 function inboxOver(db: Db): Inbox {
   return {
+    async wasProcessed(consumer, eventId) {
+      const found = await db.query("SELECT 1 FROM shared.inbox WHERE consumer = $1 AND event_id = $2", [consumer, eventId]);
+      return affected(found) === 1;
+    },
     async markProcessed(entry) {
       const written = await db.query(
         "INSERT INTO shared.inbox (consumer, event_id, event_type, processed_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
@@ -494,8 +498,8 @@ export class PostgresStore implements Store {
   readonly direct: ServiceData;
   /**
    * Registered tenants whose schema this process has brought up to date, by the check that is running or has finished.
-   * A registration is never undone, but an old Pod may provision a tenant during a rollout and leave its schema behind
-   * this version's files.
+   * Only the upgrade is remembered: whether the tenant is registered is read each time, because an organization can be
+   * removed.
    */
   private readonly checked = new Map<string, Promise<void>>();
   private readonly onPool: Ground;
@@ -516,7 +520,11 @@ export class PostgresStore implements Store {
   async findTenant(tenantId: string): Promise<TenantStore | null> {
     if (!isUuid(tenantId)) return null;
     const id = tenantId.toLowerCase();
-    if (!this.checked.has(id) && !(await this.direct.tenants.isRegistered(id))) return null;
+    if (!(await this.direct.tenants.isRegistered(id))) {
+      // Restored from a backup, its schema may be older again.
+      this.checked.delete(id);
+      return null;
+    }
     await this.upgradeOnFirstUse(id);
     return this.storeOf(id);
   }

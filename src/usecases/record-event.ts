@@ -3,7 +3,7 @@ import { missingTrades } from "../domain/projection.js";
 import { applyToVersion } from "./apply-event.js";
 import type { ProjectionMeter, RecordResult } from "./ports/metrics.js";
 import type { Clock, Logger } from "./ports/runtime.js";
-import type { Store, TenantData } from "./ports/store.js";
+import type { Store, TenantData, TenantStore } from "./ports/store.js";
 
 export type { RecordResult } from "./ports/metrics.js";
 
@@ -28,11 +28,10 @@ export class RecordEvent {
   constructor(private readonly deps: { store: Store; clock: Clock; logger: Logger; meter?: ProjectionMeter }) {}
 
   async record(message: ConsumedMessage): Promise<RecordResult> {
-    const { store, clock, logger } = this.deps;
+    const { logger } = this.deps;
     const { eventId, eventType, tenantId, marketId, correlationId } = message.event;
-    // The streams are independent: the tenant's first market event can overtake its TenantCreated.
-    const tenant = await store.ensureTenant(tenantId, clock.now());
-    const { result, missingTrades } = await tenant.transaction((data) => this.keepAndApply(data, message));
+    const tenant = await this.tenantOf(message);
+    const { result, missingTrades } = tenant === null ? without("duplicate") : await tenant.transaction((data) => this.keepAndApply(data, message));
     this.deps.meter?.recorded(result, missingTrades);
 
     const fields = { tenantId, eventId, eventType, marketId, correlationId, result };
@@ -42,6 +41,17 @@ export class RecordEvent {
       logger.info(fields, "A market event was handled");
     }
     return result;
+  }
+
+  /** The tenant of the event, registered first when needed; null when a repeated event must not register it. */
+  private async tenantOf({ consumer, event: { tenantId, eventId } }: ConsumedMessage): Promise<TenantStore | null> {
+    const { store, clock } = this.deps;
+    const known = await store.findTenant(tenantId);
+    if (known !== null) return known;
+    // Recorded before, and the tenant is gone: the organization was removed.
+    if (await store.direct.inbox.wasProcessed(consumer, eventId)) return null;
+    // The streams are independent: the tenant's first market event can overtake its TenantCreated.
+    return store.ensureTenant(tenantId, clock.now());
   }
 
   private async keepAndApply(data: TenantData, { consumer, event, body }: ConsumedMessage): Promise<Recorded> {

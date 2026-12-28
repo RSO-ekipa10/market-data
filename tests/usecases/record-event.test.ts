@@ -35,6 +35,17 @@ describe("recording an event", () => {
     expect(state.map(({ summary }) => summary)).toEqual([expected.summaries.get(RAIN), expected.summaries.get(SNOW)]);
   });
 
+  it("does not set a tenant up again for an event it has recorded before", async () => {
+    const core = createCore();
+    const trade = tradeExecuted(1, 450_000);
+    // The tenant of a recorded event is gone only when the organization was removed; the inbox outlives it.
+    const { eventId, eventType } = projected(trade);
+    await core.store.direct.inbox.markProcessed({ consumer: "test", eventId, eventType, processedAt: minute(0) });
+
+    expect(await core.receive(trade)).toBe("duplicate");
+    expect(await core.store.findTenant(ACME)).toBeNull();
+  });
+
   it("answers duplicate for a repeated delivery, also once the inbox forgot it", async () => {
     const core = createCore();
     const trade = tradeExecuted(1, 450_000);
