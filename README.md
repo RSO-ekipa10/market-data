@@ -274,7 +274,6 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
 | `DATABASE_POOL_MAX` | `5` (the chart sets `4`) | Most connections to the database, 1 to 50 |
 | `NATS_URL` | required (local: none) | The NATS server with JetStream, `nats://` or `tls://`. Only `APP_ENV=local` may leave it out, and nothing is then consumed |
-
 | `AUTH_JWKS_URL` | required (local: Keycloak on port 8081) | Where the identity provider publishes the keys that sign its tokens |
 | `AUTH_ISSUER` | required (local: `http://localhost:8081/realms/chance`) | The `iss` a token must have |
 | `AUTH_AUDIENCE` | required (local: `chance`) | The `aud` a token must have |
