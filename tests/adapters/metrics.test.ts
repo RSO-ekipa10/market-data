@@ -9,7 +9,7 @@ afterEach(async () => {
   server = undefined;
 });
 
-async function listen(registry = createMetrics({ tenantOf: () => null }).registry): Promise<string> {
+async function listen(registry = createMetrics({ tenantOf: () => null, version: "test" }).registry): Promise<string> {
   server = await startMetricsServer(registry, { port: 0, host: "127.0.0.1" });
   return `http://127.0.0.1:${server.port}`;
 }
@@ -32,10 +32,17 @@ describe("the metrics listener", () => {
   });
 });
 
+describe("the version", () => {
+  it("is in the registry before the first request", async () => {
+    const { registry } = createMetrics({ tenantOf: () => null, version: "c0ffee" });
+    expect(await samplesOf(registry, "service_info")).toEqual([{ labels: { version: "c0ffee" }, value: 1 }]);
+  });
+});
+
 describe("the database pool gauges", () => {
   it("are read from the pool at each scrape", async () => {
     const pool = { totalCount: 1, idleCount: 1, waitingCount: 0 };
-    const { registry } = createMetrics({ tenantOf: () => null, pool });
+    const { registry } = createMetrics({ tenantOf: () => null, version: "test", pool });
     Object.assign(pool, { totalCount: 5, idleCount: 0, waitingCount: 2 });
 
     expect((await samplesOf(registry, "db_pool_connections")).map(({ value }) => value)).toEqual([5, 0]);

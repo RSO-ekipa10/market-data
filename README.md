@@ -286,7 +286,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `GRAPHQL_MAX_DEPTH` | `5` | The deepest query it runs, 1 to 10 |
 | `GRAPHQL_MAX_COMPLEXITY` | `5000` | The costliest query it runs, 10 to 100000. It also bounds the rows one query holds in memory, so raise it only together with the memory limit |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Where the traces go, e.g. `http://tempo:4318`: the base address of a receiver of OTLP over HTTP. Without it none are sent (see "Traces") |
-| `SERVICE_VERSION` | `unknown` | The running version, named in the traces. The image sets it itself, from its build argument `VERSION` (the commit) |
+| `SERVICE_VERSION` | `unknown` | The running version, named in the traces and in the metric `service_info`. The image sets it itself, from its build argument `VERSION` (the commit) |
 | `RUNTIME_CONFIG_FILE` | none | The file with the runtime keys; the chart sets it |
 | `RUNTIME_CONFIG_POLL_MS` | `10000` | How often it is read again, 1000 to 3600000 |
 
@@ -328,6 +328,7 @@ platform (prom-client 15).
 | `market_data_projection_events_total` | counter | `result`: `applied`, `unchanged`, `not_projected` or `duplicate` |
 | `market_data_projection_trade_sequence_gap` | histogram | none |
 | `graphql_errors_total` | counter | `code` |
+| `service_info` | gauge, always 1 | `version`: the commit that runs, or `unknown` |
 | `db_pool_connections` | gauge | `state`: `total` (all the pool holds, at most `DATABASE_POOL_MAX`) or `idle` |
 | `db_pool_waiting_clients` | gauge | none |
 | `process_*`, `nodejs_*` | prom-client's default process metrics | |
@@ -337,6 +338,8 @@ platform (prom-client 15).
   parameter over 512 characters) is answered before any hook and counts as `unmatched` too.
 - `tenant` is the organization of the token the service verified, or `none`: no token, a rejected one or one without an
   organization. It is never read from a header or the body.
+- `status_code` is `499` for a request whose connection closed before its answer was complete: a closed browser, or the
+  gateway that gave up. Its duration ends there, so the slowest requests are in the histogram too.
 - The duration histogram has no `tenant` label. A histogram is 14 series for each combination of labels, and anybody can
   create a tenant.
 - `result` says what became of a consumed market or trade event, counted after its transaction: it changed the read
