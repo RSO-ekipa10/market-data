@@ -301,6 +301,8 @@ const summaryOf = (row: SummaryColumns): MarketSummary => ({
   volumeMicro: exact(row.volume_micro),
 });
 
+type PointColumns = { market_id: string; sequence: string; priced_at: Date; yes_price_micro: number; volume_micro: string };
+
 const POINT_COLUMNS = "market_id, sequence, priced_at, yes_price_micro, volume_micro";
 
 function writerOver(ground: Ground, schema: string): ProjectionWriter {
@@ -343,6 +345,18 @@ function writerOver(ground: Ground, schema: string): ProjectionWriter {
         [version, point.marketId, point.sequence, point.at, point.yesPriceMicro, point.volumeMicro],
       );
       return affected(written) === 1;
+    },
+    async findPoint(version, marketId, sequence) {
+      const found = await db.query<PointColumns>(
+        `SELECT ${POINT_COLUMNS} FROM ${points} WHERE projection_version = $1 AND market_id = $2 AND sequence = $3`,
+        [version, marketId, sequence],
+      );
+      const [row] = found.rows;
+      if (row === undefined) return null;
+      return {
+        marketId: row.market_id, sequence: exact(row.sequence), at: row.priced_at, yesPriceMicro: row.yes_price_micro,
+        volumeMicro: exact(row.volume_micro),
+      };
     },
   };
 }

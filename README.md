@@ -229,6 +229,9 @@ Backups, the scripts that restore one and the same rule for every service are de
 - **An empty database**: a tenant answers `503 tenant_not_ready` until its first event, and then lists only what came
   since. At start the service says so in one line of level error with `needsPerson: true`, when it holds no tenant and no
   processed event but messages were acknowledged earlier. It cannot tell an older database from a current one.
+- **trading went back alone**: a trade whose number is taken by another one is kept in `consumed_events` but does not
+  reach the prices, and `afterSequence` takes the other one for it; each is a line of level error with
+  `needsPerson: true`.
 
 What is older than the streams (30 days) comes only from the backup, or from a file (below).
 

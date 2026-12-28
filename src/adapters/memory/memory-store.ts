@@ -217,6 +217,8 @@ function tenantData(tenantId: string, access: Access): TenantData {
         points.set(pointKey(point), structuredClone(point));
         return true;
       }),
+    findPoint: (version, marketId, sequence) =>
+      run((tenant) => structuredClone(versionOf(tenant, version).points.get(`${marketId.toLowerCase()}/${sequence}`) ?? null)),
   };
 
   const upkeep: VersionUpkeep = {

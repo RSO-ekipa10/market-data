@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectionEvent } from "../../src/domain/consumed.js";
 import { toCandles } from "../../src/domain/history.js";
-import { foldEvents } from "../../src/domain/projection.js";
+import { foldEvents, pointOf } from "../../src/domain/projection.js";
 import { applyToVersion } from "../../src/usecases/apply-event.js";
 import type { ParkedMessage } from "../../src/usecases/ports/delivery.js";
 import type { ReceivedEvent } from "../../src/usecases/ports/event-log.js";
@@ -273,6 +273,20 @@ export function describeStore(create: () => Store): void {
       expect(await tenant.direct.upkeep.countRows(1)).toEqual({ summaries: 1, points: 0 });
       expect(await deleteRetired(100)).toBe(1);
     });
+  });
+
+  it("finds a price point of one version again as it was written", async () => {
+    const tenant = await tenantStore();
+    const trade = projected(tradeExecuted(1, 450_000));
+    await apply(tenant, trade);
+    const [found, ...none] = await tenant.transaction(async ({ writer }) => [
+      await writer.findPoint(1, RAIN, 1),
+      await writer.findPoint(1, RAIN, 2),
+      await writer.findPoint(1, SNOW, 1),
+      await writer.findPoint(2, RAIN, 1),
+    ]);
+    expect(found).toEqual(pointOf(trade));
+    expect(none).toEqual([null, null, null]);
   });
 
   describe("shared tables", () => {

@@ -52,6 +52,11 @@ export function pointOf({ marketId, change }: ProjectionEvent): PricePoint | nul
   return { marketId, sequence, at, yesPriceMicro, volumeMicro };
 }
 
+/** Whether two points with the same sequence are of the same trade. */
+export function samePoint(a: PricePoint, b: PricePoint): boolean {
+  return a.at.getTime() === b.at.getTime() && a.yesPriceMicro === b.yesPriceMicro && a.volumeMicro === b.volumeMicro;
+}
+
 /**
  * The summary after an event; the very same object when the event changes nothing. `isNewPoint` says whether the
  * event's point was not in the series yet.

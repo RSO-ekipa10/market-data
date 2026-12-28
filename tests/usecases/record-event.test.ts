@@ -85,6 +85,23 @@ describe("recording an event", () => {
     await core.receive(tradeExecuted(1, 450_000));
 
     expect(await core.receive(tradeExecuted(1, 450_000))).toBe("unchanged");
+    expect(core.logger.messages("error")).toEqual([]);
+  });
+
+  it.each([
+    ["price", tradeExecuted(1, 900_000)],
+    ["volume", tradeExecuted(1, 450_000, { costMicro: 1 })],
+    ["time", tradeExecuted(1, 450_000, { executedAt: minute(500).toISOString() })],
+  ])("asks for a person, once, when a trade has the number of another one with a different %s", async (_what, other) => {
+    const core = createCore();
+    await core.receive(tradeExecuted(1, 450_000));
+    const state = await stateOf(core);
+
+    expect(await core.receive(other)).toBe("unchanged");
+    expect(await core.receive(other)).toBe("duplicate");
+
+    expect(await stateOf(core)).toEqual(state);
+    expect(core.logger.lines.filter(({ level }) => level === "error")).toMatchObject([{ fields: { eventId: other["id"], marketId: RAIN, needsPerson: true } }]);
   });
 
   it("keeps what it cannot project and warns only about what it cannot read", async () => {
