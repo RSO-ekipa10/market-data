@@ -89,6 +89,37 @@ describe("a server that says nothing", () => {
   });
 });
 
+describe("a server that ends a connection in the moment it opens", () => {
+  it.each([["pool", createPool], ["migration pool", createMigrationPool]] as const)("fails the statement and not the process, on the %s", async (_which, create) => {
+    const message = (type: string, body: Buffer): Buffer => {
+      const length = Buffer.alloc(4);
+      length.writeInt32BE(body.length + 4);
+      return Buffer.concat([Buffer.from(type), length, body]);
+    };
+    const fatal = Buffer.from("SFATAL\0VFATAL\0C57P01\0Mterminating connection due to administrator command\0\0");
+    // One packet, so that the client reads the error before anybody could listen for it.
+    const packet = Buffer.concat([message("R", Buffer.alloc(4)), message("Z", Buffer.from("I")), message("E", fatal)]);
+    const server = createServer((socket) => {
+      socket.on("error", () => undefined);
+      socket.once("data", () => socket.end(packet));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const pool = create(`postgres://user@127.0.0.1:${(server.address() as AddressInfo).port}/none`, 1 as never);
+    const uncaught = vi.fn();
+    process.on("uncaughtException", uncaught);
+    try {
+      const error = await withClient(pool, (client) => client.query("SELECT 1")).catch((reason: unknown) => reason);
+      expect(databaseUnavailable(error), String(error)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(uncaught).not.toHaveBeenCalled();
+    } finally {
+      process.off("uncaughtException", uncaught);
+      await pool.end();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
 describe("the limits of the pools", () => {
   it("give a statement 5 s, pg a second more, and an idle transaction 10 s at least", () => {
     expect(createPool("postgres://user@db/none", 3).options).toMatchObject({ max: 3, statement_timeout: 5000, query_timeout: 6000, idle_in_transaction_session_timeout: 10_000 });
