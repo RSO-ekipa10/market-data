@@ -25,8 +25,8 @@ env:
   AUTH_TENANT_CLAIM: organization
   # How often the runtime file is read again, in milliseconds.
   RUNTIME_CONFIG_POLL_MS: "10000"
-  # Connections of one Pod to PostgreSQL.
-  DATABASE_POOL_MAX: "5"
+  # Connections of one Pod to PostgreSQL. The role is allowed 10, and two Pods must leave one of them free.
+  DATABASE_POOL_MAX: "4"
   # The GraphQL endpoint. Introspection stays off in a cluster: the schema is contracts/graphql/schema.graphql. A query
   # deeper than GRAPHQL_MAX_DEPTH (1 to 10) or costlier than GRAPHQL_MAX_COMPLEXITY (10 to 100000) is refused.
   GRAPHQL_INTROSPECTION: "false"
@@ -87,7 +87,10 @@ resources:
 
 # Readiness also asks the database. The server listens only once the migrations have run.
 probes:
-  startup: { path: /health/startup, periodSeconds: 2, timeoutSeconds: 1, failureThreshold: 30 }
+  # A Pod is restarted when the startup probe fails failureThreshold times in a row: 270 x 2 s (540 s) has to outlast
+  # MIGRATION_ATTEMPTS in src/main.ts times the pause and the connect timeout (20 x (3 s + 3 s) = 120 s), and leaves the
+  # rest for a long migration or the wait for another Pod's, which a restart would only roll back. It stays under the 600 s after which Kubernetes calls the rollout failed.
+  startup: { path: /health/startup, periodSeconds: 2, timeoutSeconds: 1, failureThreshold: 270 }
   readiness: { path: /health/ready, periodSeconds: 10, timeoutSeconds: 4, failureThreshold: 3 }
   liveness: { path: /health/live, periodSeconds: 10, timeoutSeconds: 1, failureThreshold: 3 }
 

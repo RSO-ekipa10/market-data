@@ -71,7 +71,7 @@
         "maxReplicas": {
           "type": "integer",
           "maximum": 2,
-          "description": "Each Pod may open 5 database connections and the role is allowed 10: raise the role's limit before raising this."
+          "description": "Each Pod may open DATABASE_POOL_MAX (4) database connections and the role is allowed 10: raise the role's limit before raising this."
         },
         "targetCPUUtilizationPercentage": {
           "type": "integer",

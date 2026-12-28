@@ -219,7 +219,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 | `LOG_LEVEL` | `info` | **runtime.** `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `SHUTDOWN_DELAY_MS` | `5000` (`0` when `APP_ENV=local`) | Drain delay after SIGTERM, 0 to 15000 (see "Shutdown") |
 | `DATABASE_URL` | required (local: none) | PostgreSQL connection string with its login, `postgres://` or `postgresql://`. Only `APP_ENV=local` may leave it out, and the data then stays in memory |
-| `DATABASE_POOL_MAX` | `5` | Most connections to the database, 1 to 50 |
+| `DATABASE_POOL_MAX` | `5` (the chart sets `4`) | Most connections to the database, 1 to 50 |
 | `NATS_URL` | required (local: none) | The NATS server with JetStream, `nats://` or `tls://`. Only `APP_ENV=local` may leave it out, and nothing is then consumed |
 
 | `AUTH_JWKS_URL` | required (local: Keycloak on port 8081) | Where the identity provider publishes the keys that sign its tokens |
@@ -455,7 +455,8 @@ with `200`, 95 % of them within 44 ms.
   connections. A Pod that is stopping keeps its own for some seconds; a new one that is refused meanwhile tries again.
   With one Pod a deploy therefore leaves a gap of a few seconds on the read side. A new Pod that does not get ready makes
   the gap last until the release is taken back.
-- **Connections.** Two busy Pods may hold all 10, and a command run then can be refused one.
+- **Connections.** Two busy Pods hold at most 8 of the 10, so that one stays free: a role at its limit is turned away
+  on every database. A command opens up to 2 more.
 - **Limits.** The node is small: a second Pod may wait until the cluster has a second node (ADR-063).
 
 To watch it: `kubectl get hpa market-data -n prod --watch`.
