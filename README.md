@@ -107,8 +107,9 @@ twentieth failed delivery it is parked; one that no delivery could store is park
 database was busy or away never parks, however often the event was delivered, but it counts as a delivery: after a long
 outage the first failure of another kind parks the event. A parked message goes to
 `shared.parked_events` and is acknowledged, so it holds nothing back. All replicas share the consumers. A stream that
-does not exist yet is waited for. The inbox of processed event ids is purged after 31 days, a day more than the
-publishers keep their messages.
+does not exist yet is waited for. A consumer or stream that vanishes ends the reading, and the consumer is made again; it
+reads the stream from its oldest message once more, and the inbox turns away what was handled before; parked messages are tried again. The inbox of processed
+event ids is purged after 31 days, a day more than the publishers keep their messages.
 
 A parked message is known by its stream and sequence number. After a stream was created anew the numbers start again, so
 resolve and delete the old rows of `shared.parked_events` then (`npm run parked` lists them): a new message with the
@@ -240,7 +241,7 @@ setting, and never prints a value. `DATABASE_URL` holds a password, so in a clus
 At start the service runs the migrations before it listens, and tries 20 times, 3 seconds apart. `GET /health/ready`
 answers `503` while the database does not respond, until the first attempt to take each consumer has ended (a broker
 that is away ends it too), and while the broker refuses a consumer of a version that has not read yet, so that the release of such a version fails and is taken back. A read that meets a database that is away or too busy, as while
-PostgreSQL restarts, answers `503 database_unavailable` with `Retry-After`, in GraphQL as an error with that code.
+PostgreSQL restarts or ends a deadlock, answers `503 database_unavailable` with `Retry-After`, in GraphQL as an error with that code.
 A statement gets 5 s: PostgreSQL ends it then, and when it says nothing at all the service gives up a second later and
 closes the connection. The migrations of the start have no such limit; a single tenant's, at its first use or its
 `TenantCreated`, gets 20 s a statement, the wait for another Pod's migrations included. A live event waits 22 s for a

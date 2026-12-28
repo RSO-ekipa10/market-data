@@ -34,7 +34,7 @@ const startBroker = (port: number | { container: number; host: number } = 4222):
 beforeAll(async () => {
   container = await startBroker();
   url = `nats://${container.getHost()}:${String(container.getMappedPort(4222))}`;
-  connection = await connect({ servers: url });
+  connection = await connect({ servers: url, waitOnFirstConnect: true });
   manager = await jetstreamManager(connection);
   publisher = jetstream(connection);
 });
@@ -171,6 +171,28 @@ describe("JetStreamConsumer", () => {
     await waitUntil(() => handled.length === 1);
   });
 
+  it("makes a consumer again that vanished while a message was in hand, and reads the stream from its start", async () => {
+    await createStream(TRADING_CONSUMER);
+    let release = (): void => undefined;
+    const held = new Promise<Verdict>((resolve) => {
+      release = () => resolve({ kind: "ack" });
+    });
+    start(TRADING_CONSUMER, { handle: answering(() => held) });
+    try {
+      await publish(SUBJECT, "in hand");
+      await waitUntil(() => handled.length === 1);
+      // Gone before the next message is asked for, so nobody answers that request.
+      await manager.consumers.delete("TRADING", DURABLE);
+      await publish(SUBJECT, "next");
+    } finally {
+      release();
+    }
+
+    await waitUntil(() => handled.length === 3);
+    await waitUntil(settled(TRADING_CONSUMER));
+    expect(handled).toEqual(["in hand", "in hand", "next"]);
+  });
+
   it("takes the streams up again, without a restart, when the broker comes back without its storage", { timeout: 180_000 }, async () => {
     // The same address before and after, as a Service in the cluster has.
     const own = await ownPorts();
@@ -181,7 +203,7 @@ describe("JetStreamConsumer", () => {
       await broker?.stop();
       broker = await startBroker({ container: 4222, host: own.ports[0]! });
       const address = `nats://${broker.getHost()}:${String(own.ports[0])}`;
-      client = await connect({ servers: address });
+      client = await connect({ servers: address, waitOnFirstConnect: true });
       const publishing = jetstream(client);
       return {
         address,
